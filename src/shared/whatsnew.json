@@ -1,4 +1,9 @@
 {
+  "0.5.20": [
+    "Il banner \"PC non raggiungibile\" non copre più i titoli delle schermate",
+    "Sul telefono il menu in basso evidenzia una sola voce alla volta: niente più doppie luci",
+    "L'avviso di stream instabile occupa meno spazio sul telefono: il titolo del brano resta leggibile"
+  ],
   "0.5.19": [
     "A PC spento i brani eliminati dal telefono non ricompaiono più al riavvio",
     "Gli artisti scelti alla prima apertura contano subito per mix e suggerimenti, anche senza PC",

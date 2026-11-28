@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Disc3, Heart, ThumbsDown, Shuffle, Repeat, Repeat1, ListMusic, Radio, Waves, ChevronUp, Loader2, SlidersHorizontal } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Disc3, Heart, ThumbsDown, Shuffle, Repeat, Repeat1, ListMusic, Radio, Waves, ChevronUp, Loader2, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import { useApp, notePlaybackPos, pickNextIndex } from '../store';
 import { api, mediaUrl, isRemote } from '../api';
@@ -809,11 +809,12 @@ export default function PlayerBar() {
       <div className="w-64 flex items-center justify-end gap-2 max-md:w-auto">
         {loading && <div className="eq"><i /><i /><i /><i /></div>}
         {streamWarn && (
-          <span className="text-[10px] font-medium text-amber-400/90 whitespace-nowrap"
+          <span className="text-[10px] font-medium text-amber-400/90 whitespace-nowrap flex items-center"
             title={streamWarn === 'cascade'
               ? 'Le fonti YouTube stanno fallendo di continuo: se puoi, scarica i brani che ti servono'
               : "Protezione anti-bot di YouTube non attiva: gli stream diretti possono interrompersi a metà brano"}>
-            stream a rischio
+            <TriangleAlert size={13} className="md:hidden shrink-0" />
+            <span className="max-md:hidden">stream a rischio</span>
           </span>
         )}
         {cur && (

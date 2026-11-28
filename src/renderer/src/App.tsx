@@ -77,7 +77,7 @@ function OfflineBanner() {
     <AnimatePresence>
       {!on && !dismissed && (
         <motion.div initial={{ y: -40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -40, opacity: 0 }}
-          className="absolute top-0 inset-x-0 z-[60] flex items-center justify-center gap-2.5 px-4 py-1.5 bg-amber-500/90 text-black text-xs font-medium">
+          className="relative z-[60] flex items-center justify-center gap-2.5 px-4 py-1.5 bg-amber-500/90 text-black text-xs font-medium shrink-0">
           <WifiOff size={13} className="shrink-0" />
           <span className="truncate">{msg}</span>
           <button onClick={retryNow} className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/15 hover:bg-black/25 font-bold">

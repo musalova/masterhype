@@ -203,10 +203,13 @@ export default function Sidebar() {
 
   // es. in Trend resta accesa "Cerca"; senza PC l'assistente è voce primaria
   const activeId = screen === 'assistant' && isStandalone() ? 'assistant' : PARENT[screen] ?? screen;
-  const itemCls = (id: Screen) =>
+  // `on` esplicito su mobile: lì la voce attiva è già calcolata rispetto a
+  // "Altro" (su settings/downloads ecc. si accende Altro, non il genitore) —
+  // prima il colore seguiva activeId e restavano accesi DUE tab insieme
+  const itemCls = (id: Screen, on?: boolean) =>
     `nav-item w-full max-md:w-auto flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-colors duration-150 relative shrink-0
      max-md:flex-col max-md:px-1 max-md:py-1.5 max-md:text-[10px] max-md:flex-1 max-md:min-w-0 max-md:justify-center
-     ${activeId === id ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`;
+     ${(on ?? activeId === id) ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`;
 
   return (
     // Desktop: colonna laterale 224px — Mobile: barra inferiore fissa con icone
@@ -231,7 +234,7 @@ export default function Sidebar() {
           {items.map(({ id, label, icon: Icon }) => {
             const on = !moreActive && activeId === id;
             return (
-              <button key={id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(id)} className={itemCls(id)}>
+              <button key={id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(id)} className={itemCls(id, on)}>
                 <Icon size={18} className={on ? 'text-accent' : ''} />
                 <span className="flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">{label}</span>
                 {id === 'library' && active > 0 && (
@@ -242,7 +245,7 @@ export default function Sidebar() {
             );
           })}
           <button data-active={moreActive || sheet ? 1 : 0} aria-current={moreActive ? 'page' : undefined} aria-label="Altro — tutte le funzioni"
-            onClick={() => setSheet((v) => !v)} className={itemCls('cd')}>
+            onClick={() => setSheet((v) => !v)} className={itemCls('cd', moreActive || sheet)}>
             <Menu size={18} className={moreActive ? 'text-accent' : ''} />
             <span className="flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">Altro</span>
             {(cdCount > 0 || active > 0) && (
