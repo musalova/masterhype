@@ -4,6 +4,7 @@
 // questo specchio — la connessione (conf, SSE, online) resta in remote.ts.
 
 import { IPC } from '../../shared/types';
+import { trackBaseKey } from '../../shared/taste';
 import type { Playlist, TrackRef, AppStats, AppInfo, AppUpdateState, MhDevice } from '../../shared/types';
 import type { MasterHypeApi } from '../../preload/index';
 import {
@@ -173,6 +174,23 @@ export const remoteApi: MasterHypeApi = {
       .catch(async (e) => { if (isOnline()) throw e; return (await import('./localData')).localRecent(l ?? 10); }),
     likeRemote: (t, liked) => call(IPC.libraryLikeRemote, t, liked),
     remoteLikes: () => cached(`mh-likes-cache:u${myUserId()}`, () => call(IPC.libraryRemoteLikes)),
+    // Chiavi "artista|titolo-base" dei brani da non riproporre, come le
+    // conosce il PC. Cache timestampata (non `cached()`: serve l'età per il
+    // gate del tasteReset) — localSkipKeys la unisce ai negativi accodati.
+    negatives: async () => {
+      const key = `mh-neg-cache:u${myUserId()}`;
+      try {
+        const r = await call<{ artist: string; title: string }[]>(IPC.libraryNegative);
+        try {
+          localStorage.setItem(key, JSON.stringify({ at: Date.now(), keys: r.slice(0, 500).map((t) => trackBaseKey(t.artist, t.title)) }));
+          markPcFresh();
+        } catch { /* quota */ }
+        return r;
+      } catch (e) {
+        if (isOnline()) throw e;
+        return []; // offline: il filtro locale legge la copia cachata
+      }
+    },
     remoteEvent: (e) => call(IPC.libraryRemoteEvent, e),
     taste: async (k) => {
       try {

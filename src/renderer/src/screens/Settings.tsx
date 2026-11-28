@@ -107,7 +107,7 @@ function ProfilesCard() {
       await useApp.getState().loadUsers();
       setNewName('');
       toast(`Profilo "${u.name}" creato`, 'ok');
-    } catch (e) { toast(e instanceof Error ? e.message : 'Errore', 'err'); }
+    } catch (e) { toast(isRemote() && !isOnline() ? pcGone() : (e instanceof Error ? e.message : 'Errore'), 'err'); }
     finally { setBusy(false); }
   };
 
@@ -117,7 +117,7 @@ function ProfilesCard() {
     try {
       await api().users.rename(id, n);
       await useApp.getState().loadUsers();
-    } catch (e) { toast(e instanceof Error ? e.message : 'Errore', 'err'); }
+    } catch (e) { toast(isRemote() && !isOnline() ? pcGone() : (e instanceof Error ? e.message : 'Errore'), 'err'); }
     setEditId(null);
   };
 
@@ -127,7 +127,7 @@ function ProfilesCard() {
       await api().users.remove(id);
       await useApp.getState().loadUsers();
       toast('Profilo eliminato', 'ok');
-    } catch (e) { toast(e instanceof Error ? e.message : 'Errore', 'err'); }
+    } catch (e) { toast(isRemote() && !isOnline() ? pcGone() : (e instanceof Error ? e.message : 'Errore'), 'err'); }
     finally { setBusy(false); setConfirmDel(null); }
   };
 

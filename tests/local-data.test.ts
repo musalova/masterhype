@@ -22,7 +22,7 @@ const storage = new Proxy({
 
 vi.mock('../src/renderer/src/remote', () => ({ myUserId: () => 1 }));
 
-const { compactPlOps, overlayPlaylists, localTaste, mergeTaste, localRecent, exportDeviceBackup, importDeviceBackup } = await import('../src/renderer/src/localData');
+const { compactPlOps, overlayPlaylists, applyPendingLibOps, localTaste, mergeTaste, localSkipKeys, trackBaseKey, localRecent, exportDeviceBackup, importDeviceBackup } = await import('../src/renderer/src/localData');
 const { phoneVidId } = await import('../src/renderer/src/phoneLocal');
 
 const op = (o: PendingPlOp['op'], args: unknown[], ts = Date.now()): PendingPlOp => ({ op: o, args, ts });
@@ -91,6 +91,51 @@ describe('playlist offline (overlay cache + coda)', () => {
     setQueue([op('rename', [1, 'Altro'])]);
     overlayPlaylists(base);
     expect(base[0].name).toBe('Rock');
+  });
+});
+
+describe('soft-delete offline (overlay libreria)', () => {
+  it('libRemove in coda nasconde la riga; libRestore dopo la riporta', () => {
+    const lib = [track(1), track(2), track(3)];
+    setQueue([op('libRemove', [2], 1)]);
+    expect(applyPendingLibOps(lib).map((t) => t.id)).toEqual([1, 3]);
+    // L'ULTIMA op vince: Annulla accoda libRestore → la riga torna visibile
+    setQueue([op('libRemove', [2], 1), op('libRestore', [2], 2)]);
+    expect(applyPendingLibOps(lib).map((t) => t.id)).toEqual([1, 2, 3]);
+  });
+  it('coda vuota → stessa lista, e id "solo telefono" (negativi) intoccati', () => {
+    const lib = [track(1), track(-7)];
+    expect(applyPendingLibOps(lib)).toBe(lib);
+    setQueue([op('libRemove', [-7])]); // non dovrebbe mai accadere, ma per sicurezza
+    expect(applyPendingLibOps(lib).map((t) => t.id)).toEqual([1, -7]);
+  });
+});
+
+describe('seed di onboarding e negativi del PC', () => {
+  it('tasteSeed in coda pesa SEED_WEIGHT (6) per ogni artista scelto', () => {
+    setQueue([op('tasteSeed', [['Vasco Rossi', 'Pinguini Tattici Nucleari']])]);
+    const t = localTaste('artist');
+    expect(t.find((x) => x.value === 'vasco rossi')!.weight).toBe(6);
+    expect(t.find((x) => x.value === 'pinguini tattici nucleari')!.weight).toBe(6);
+  });
+  it('un seed prima di un tasteReset accodato non conta', () => {
+    setQueue([op('tasteSeed', [['Vasco']], 1), op('tasteReset', [], 5)]);
+    expect(localTaste('artist')).toEqual([]);
+  });
+  it('localSkipKeys unisce cache del PC e skip/unlike accodati', () => {
+    data.set('mh-neg-cache:u1', JSON.stringify({ at: 1, keys: [trackBaseKey('Vasco', 'Albachiara')] }));
+    data.set('mh-pending-events:u1', JSON.stringify([{ artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 2 }]));
+    data.set('mh-pending-likes:u1', JSON.stringify([{ videoId: 'x', liked: false, t: { artist: 'Pooh', title: 'Pensiero' }, ts: 3 }]));
+    const k = localSkipKeys();
+    expect(k.has(trackBaseKey('vasco', 'albachiara'))).toBe(true);
+    expect(k.has(trackBaseKey('nek', 'laura non c\'è'))).toBe(true);
+    expect(k.has(trackBaseKey('pooh', 'pensiero'))).toBe(true);
+    expect(k.size).toBe(3);
+  });
+  it('neg-cache assente o corrotta → solo i segnali accodati', () => {
+    data.set('mh-neg-cache:u1', '{corrotto');
+    data.set('mh-pending-events:u1', JSON.stringify([{ artist: 'A', title: 'T', type: 'hide', ts: 1 }]));
+    expect([...localSkipKeys()]).toEqual([trackBaseKey('a', 't')]);
   });
 });
 

@@ -65,6 +65,9 @@ const api = {
     // like su tracce non scaricate + eventi di ascolto da stream remoto
     likeRemote: (t: TrackRef, liked: boolean): Promise<void> => ipcRenderer.invoke(IPC.libraryLikeRemote, t, liked),
     remoteLikes: (): Promise<RemoteLike[]> => ipcRenderer.invoke(IPC.libraryRemoteLikes),
+    // Brani da non riproporre (skip/hide > play): il telefono li cacha per
+    // il filtro delle scalette a PC spento — stessa chiave trackBaseKey.
+    negatives: (): Promise<{ artist: string; title: string }[]> => ipcRenderer.invoke(IPC.libraryNegative),
     remoteEvent: (e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' }): Promise<void> =>
       ipcRenderer.invoke(IPC.libraryRemoteEvent, e),
     taste: (kind?: string): Promise<{ kind: string; value: string; weight: number }[]> =>

@@ -9,19 +9,29 @@ import { CoverImg } from '../components/CoverImg';
 import Trends from './Trends';
 import { SectionTitle, Empty, LoadingState } from '../components/common';
 import { useApp } from '../store';
+import { myUserId } from '../remote';
 import { STATIONS } from '../../../shared/types';
 import type { SearchResult, TrackRef, ArtistPage, TopResult, ArtistRef, AlbumRef, PlaylistRef } from '../../../shared/types';
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').trim();
 
-// Cronologia ricerche (localStorage, max 8)
-const HIST_KEY = 'mh-search-history';
+// Cronologia ricerche (localStorage, max 8) — PER PROFILO come le altre
+// code/stati: gusti e ricerche di "Mamma" non devono apparire su "Papà".
+// La chiave legacy globale migra sul profilo corrente al primo accesso.
+const HIST_KEY = () => `mh-search-history:u${myUserId()}`;
 const loadHist = (): string[] => {
-  try { return JSON.parse(localStorage.getItem(HIST_KEY) ?? '[]') as string[]; } catch { return []; }
+  try {
+    const legacy = localStorage.getItem('mh-search-history');
+    if (legacy != null) {
+      if (localStorage.getItem(HIST_KEY()) == null) localStorage.setItem(HIST_KEY(), legacy);
+      localStorage.removeItem('mh-search-history');
+    }
+    return JSON.parse(localStorage.getItem(HIST_KEY()) ?? '[]') as string[];
+  } catch { return []; }
 };
 const pushHist = (h: string[], s: string) => {
   const next = [s, ...h.filter((x) => norm(x) !== norm(s))].slice(0, 8);
-  try { localStorage.setItem(HIST_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  try { localStorage.setItem(HIST_KEY(), JSON.stringify(next)); } catch { /* quota */ }
   return next;
 };
 
@@ -357,7 +367,7 @@ export default function Search() {
                 {s}
               </button>
             ))}
-            <button onClick={() => { setSearchHist([]); try { localStorage.removeItem(HIST_KEY); } catch { /* */ } }}
+            <button onClick={() => { setSearchHist([]); try { localStorage.removeItem(HIST_KEY()); } catch { /* */ } }}
               className="text-xs px-2 py-1.5 text-dim/60 hover:text-red-400" title="Cancella cronologia">
               <X size={13} />
             </button>

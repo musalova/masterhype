@@ -99,16 +99,19 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState('');
+  // Caricamento completato (riuscito o no): finché è false si mostrano gli
+  // skeleton — prima restavano all'infinito se PC E rete mancavano insieme.
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    void api().rec.onboard().then(setArtists).catch(() => {
+    void api().rec.onboard().then(setArtists).catch(() =>
       // PC spento: gli artisti proposti vengono dalle classifiche dirette —
       // il seed va in coda e parte alla riconnessione (op tasteSeed).
-      void import('../direct').then(({ directCharts }) => directCharts()).then((charts) => {
+      import('../direct').then(({ directCharts }) => directCharts()).then((charts) => {
         const seen = new Set<string>();
         setArtists(charts.map((t) => t.artist ?? '').filter((a) => a && !seen.has(a) && !!seen.add(a)).slice(0, 20)
           .map((name) => ({ name })));
-      }).catch(() => {});
-    });
+      }).catch(() => {})
+    ).finally(() => setLoaded(true));
   }, []);
   const toggle = (n: string) => setSel((s) => { const x = new Set(s); if (x.has(n)) x.delete(n); else x.add(n); return x; });
   const addCustom = () => { const n = custom.trim(); if (n) { setSel((s) => new Set(s).add(n)); setCustom(''); } };
@@ -148,9 +151,11 @@ function Onboarding({ onDone }: { onDone: () => void }) {
           {[...sel].filter((n) => !artists.some((a) => a.name === n)).map((n) => (
             <button key={n} onClick={() => toggle(n)} className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-accent text-white border border-accent text-sm">{n} <Check size={13} /></button>
           ))}
-          {artists.length === 0 && [72, 96, 60, 84, 68, 90, 76].map((w, i) => (
+          {!loaded ? [72, 96, 60, 84, 68, 90, 76].map((w, i) => (
             <Skeleton key={i} className="h-8 rounded-full" style={{ width: w }} />
-          ))}
+          )) : artists.length === 0 && (
+            <p className="text-xs text-dim py-2 max-w-md">Artisti suggeriti non disponibili senza connessione — scrivi i nomi che ami nel campo qui sotto.</p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-6">
           <div className="relative">
@@ -187,19 +192,36 @@ export default function Home() {
 
   const load = async (force = false) => {
     void api().library.stats().then(setStats).catch(() => {});
-    if (!force && homeCache && Date.now() - homeCache.at < CACHE_TTL) return;
+    if (!force && homeCache && Date.now() - homeCache.at < CACHE_TTL) {
+      // Cache fresca ma shelf "Per te" vuota (tipico: ultima visita a PC
+      // spento): il motore locale la riempie comunque — prima restava vuota
+      // fino a scadenza TTL pur avendo i dati per calcolarla.
+      if (!homeCache.sugg.length) {
+        const st = useApp.getState();
+        void offlineSuggest(st.library, st.remoteLikeList).then((v) => setSuggLocal(v.slice(0, 16))).catch(() => {});
+      }
+      return;
+    }
     setLoading(true);
     try {
-      const [s, c] = await Promise.all([
-        api().rec.suggest().catch(() => []),
-        api().yt.charts(useApp.getState().settings?.country ?? 'IT').catch(() => []),
+      // allSettled per DISTINGUERE "PC irraggiungibile" da "lista davvero
+      // vuota": il primo caso non deve mai spianare la cache buona.
+      const [sR, cR] = await Promise.allSettled([
+        api().rec.suggest(),
+        api().yt.charts(useApp.getState().settings?.country ?? 'IT'),
       ]);
+      const s = sR.status === 'fulfilled' ? sR.value : [];
+      const c = cR.status === 'fulfilled' ? cR.value : [];
       const st = useApp.getState();
       // PC spento e niente suggerimenti: li genero offline da gusti cachati
       // + upNext diretto (senza toccare homeCache: a PC acceso tornano i veri)
       if (s.length) setSuggLocal([]);
       else void offlineSuggest(st.library, st.remoteLikeList).then((v) => setSuggLocal(v.slice(0, 16))).catch(() => {});
-      setHomeCache(s.slice(0, 16), c.slice(0, 12));
+      // Scrittura per parte: una fetch fallita conserva l'ultima copia valida
+      // di quella sezione — sugg e charts sopravvivono indipendentemente.
+      const suggNext = sR.status === 'fulfilled' ? s.slice(0, 16) : (homeCache?.sugg ?? []);
+      const chartsNext = cR.status === 'fulfilled' ? c.slice(0, 12) : (homeCache?.charts ?? []);
+      if (suggNext.length || chartsNext.length || homeCache) setHomeCache(suggNext, chartsNext);
     } finally {
       setLoading(false);
     }

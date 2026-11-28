@@ -399,6 +399,7 @@ export const IPC = {
   libraryTasteReset: 'lib:tasteReset',
   libraryListen: 'lib:listen',        // completamento ascolto (motore gusti v2)
   libraryTasteSeed: 'lib:tasteSeed',  // onboarding: semina il profilo con artisti scelti
+  libraryNegative: 'lib:negative',    // brani da non riproporre (skip/hide > play): il telefono li cacha per le scalette offline
   libraryCover: 'lib:cover',          // copertina come data: URI (MediaImage.src non accetta media://)
   recOnboard: 'rec:onboard',          // artisti proposti per l'onboarding
   uxTrack: 'ux:track',                // uso funzioni (solo locale)

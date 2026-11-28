@@ -13,6 +13,7 @@ import type { Screen } from './storePersist';
 export type { Screen };
 import { queueRemoteLike, queueLibLike, queueEvent, queueSearchPick, queueListen, queueDownload, pendingLikesMap, pendingLikeEntries } from './pendingSync';
 import { cachedAuto, cacheAuto, offlineStation, offlineRadio } from './offlineRec';
+import { applyPendingLibOps } from './localData';
 import { phoneReconcile, phoneIndex, phoneIndexPut, phoneIndexDel, phonePut, phoneDel, phoneInvalidate, phoneVidId, phoneMigrateId, phoneEvictOldest, phoneFreeMB } from './phoneLocal';
 import { trackKey } from '../../shared/taste';
 import { nextShuffleIndex, shuffleKey } from './shuffle';
@@ -320,6 +321,10 @@ export const useApp = create<AppState>((set, get) => ({
         if (!have.has(id) && meta) library.push({ ...meta, id, phoneOnly: true });
       }
     }
+    // Soft-delete accodati a PC spento: valgono subito — la riga eliminata
+    // non ricompare al riavvio né dopo un reload da cache (stessa vista di
+    // localData.knownLibrary). In assenza di op la chiamata è a costo zero.
+    library = applyPendingLibOps(library);
     set({ library });
     // Ripristina la tracklist CD salvata (solo tracce ancora esistenti)
     try {
@@ -520,7 +525,16 @@ export const useApp = create<AppState>((set, get) => ({
       // (remaster, topic channel) non deve rientrare in coda
       const seenKeys = new Set(p2.queue.map((x) => trackKey(x.artist, x.title)));
       const fresh = ups.filter((u) => u.videoId && !p2.queue.some((x) => x.videoId === u.videoId) && !seenKeys.has(trackKey(u.artist, u.title))).slice(0, 15);
-      if (!fresh.length) { set((s) => ({ player: { ...s.player, playing: false }, buffering: false })); return; }
+      // Radio arrivata a fondo corsa: la musica si ferma — SEMPRE con un
+      // avviso. A PC spento la spiegazione è diversa (è la rete che manca,
+      // non i brani simili).
+      if (!fresh.length) {
+        set((s) => ({ player: { ...s.player, playing: false }, buffering: false }));
+        get().toast(isRemote() && !isOnline()
+          ? 'Radio ferma — senza PC né rete non ci sono brani simili da proporre'
+          : 'Fine della radio — niente altri brani simili da proporre', 'info');
+        return;
+      }
       // Trim: la radio crescerebbe all'infinito — tieni solo 25 brani di
       // cronologia dietro l'indice (prev() resta utile), memoria limitata.
       let q = [...p2.queue, ...fresh];
@@ -533,6 +547,9 @@ export const useApp = create<AppState>((set, get) => ({
       // buffering resta true: lo spegne PlayerBar quando il nuovo stream è pronto
     } catch {
       set((s) => ({ player: { ...s.player, playing: false }, buffering: false }));
+      get().toast(isRemote() && !isOnline()
+        ? 'Radio ferma — senza PC né rete non ci sono brani simili da proporre'
+        : 'Radio interrotta — riprova', 'info');
     }
   },
 
@@ -653,6 +670,10 @@ export const useApp = create<AppState>((set, get) => ({
     catch { return undefined; }
   })(),
   loadRemoteLikes: async () => {
+    // Copia dei "da non riproporre" del PC → mh-neg-cache: il filtro delle
+    // scalette offline (localSkipKeys) copre anche gli skip storici, non
+    // solo quelli fatti a PC spento. Fire-and-forget: il dato è un plus.
+    void api().library.negatives().catch(() => {});
     // cached() in remote.ts serve l'ultima copia vista se il PC è giù;
     // in standalone (mai pairato) arriva null — la base è vuota.
     const likes = await api().library.remoteLikes().catch(() => null);

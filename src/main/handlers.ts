@@ -261,6 +261,7 @@ export const handlers: Record<string, Handler> = {
   [IPC.libraryLike]: (u: number, id: number, liked: boolean) => { library.setLiked(id, liked, u); notify(IPC.libraryChanged, null); },
   [IPC.libraryPlay]: (u: number, id: number) => library.markPlayed(id, u),
   [IPC.librarySkip]: (u: number, id: number) => library.markSkipped(id, u),
+  [IPC.libraryNegative]: (u: number) => library.negativeTracks(u),
   // Desktop: i path arrivano dal drag&drop. Remoto: niente file system → 0.
   // (PRIMA: tornava sempre 0 anche su desktop → import drag&drop rotto)
   [IPC.libraryImport]: (u: number, paths?: string[]) =>

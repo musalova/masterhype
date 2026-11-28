@@ -201,8 +201,26 @@ async function tasteSeededPool(library: LibraryTrack[], remoteLikes: RemoteLike[
   const likes = likedTracks(library, remoteLikes);
   const top = [...library].sort((a, b) => b.playCount - a.playCount).map(toRef);
   const seeds = shuffle(likes.length ? likes : top).slice(0, seedsN);
-  const [ups, charts] = await Promise.all([upNextPool(seeds, Math.max(2, seedsN - 1)), chartsPool()]);
-  return [...ups, ...charts.slice(0, chartsN)];
+  const [ups, charts, artistSongs] = await Promise.all([
+    upNextPool(seeds, Math.max(2, seedsN - 1)),
+    chartsPool(),
+    // Gusti senza tracce locali (seed di onboarding a PC spento, storico del
+    // PC senza libreria scaricabile): le canzoni dei top-artisti del profilo
+    // cercate direttamente fanno da semi REALI — "mix sui tuoi artisti" vero
+    // già prima del drain, non solo come peso nominale.
+    (async () => {
+      const covered = new Set([...likes, ...top.slice(0, 15)].map((t) => normText(t.artist)));
+      const out: TrackRef[] = [];
+      for (const r of tasteRowsOffline('artist').filter((x) => x.weight > 0).slice(0, 3)) {
+        const a = normText(r.value);
+        if (!a || covered.has(a)) continue;
+        covered.add(a);
+        out.push(...(await searchPool(r.value)).slice(0, 5));
+      }
+      return out;
+    })(),
+  ]);
+  return [...artistSongs, ...ups, ...charts.slice(0, chartsN)];
 }
 
 // Tracce TUE nel genere richiesto (libreria cachata: il campo genre è
@@ -398,7 +416,16 @@ export async function offlineSuggest(library: LibraryTrack[], remoteLikes: Remot
   const out: SuggestedTrack[] = [];
   const likes = likedTracks(library, remoteLikes);
   const owned = ownedVids(library);
-  const seeds = shuffle(likes.length ? likes : [...library].sort((a, b) => b.playCount - a.playCount).map(toRef)).slice(0, 6);
+  let seeds = shuffle(likes.length ? likes : [...library].sort((a, b) => b.playCount - a.playCount).map(toRef)).slice(0, 6);
+  // Profilo appena seminato (onboarding a PC spento) o storico senza brani:
+  // niente like né play → le canzoni dei top-artisti del gusto fanno da semi
+  // reali, così i "perché ascolti X" arrivano dagli artisti scelti.
+  if (!seeds.length) {
+    for (const r of tasteRowsOffline('artist').filter((x) => x.weight > 0).slice(0, 3)) {
+      seeds.push(...(await searchPool(r.value)).slice(0, 4));
+    }
+    seeds = shuffle(seeds).slice(0, 6);
+  }
   const tagged = await upNextTagged(seeds, 4).catch(() => [] as { t: TrackRef; from: string }[]);
   const fromOf = new Map(tagged.map((x) => [x.t, x.from]));
   for (const t of tasteOrder(tagged.map((x) => x.t))) {

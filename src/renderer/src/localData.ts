@@ -1,5 +1,5 @@
 import type { AppStats, LibraryTrack, Playlist, TrackRef } from '../../shared/types';
-import { signalWeight, listenTasteWeight, trackBaseKey } from '../../shared/taste';
+import { signalWeight, listenTasteWeight, trackBaseKey, SEED_WEIGHT } from '../../shared/taste';
 import { myUserId } from './remote';
 import { phoneIndex, phoneVidId } from './phoneLocal';
 import type { PendingPlOp } from './pendingSync';
@@ -14,16 +14,34 @@ const readJson = <T,>(k: string, fb: T): T => {
   try { const s = localStorage.getItem(k); return s ? (JSON.parse(s) as T) : fb; } catch { return fb; }
 };
 
-// Libreria nota al telefono: ultima copia del PC + righe "solo telefono"
+// Soft-delete fatti a PC spento ('libRemove'/'libRestore' in coda): valgono
+// subito sulla vista come le op playlist — un brano eliminato offline non
+// deve ricomparire al riavvio solo perché la riga è ancora nella cache del
+// PC. Per lo stesso id vale l'ULTIMA op (Annulla accoda libRestore), la
+// stessa convergenza del server al drain.
+export function applyPendingLibOps(lib: LibraryTrack[]): LibraryTrack[] {
+  const last = new Map<number, string>();
+  for (const o of readJson<PendingPlOp[]>(PL_KEY(), [])) {
+    if (o.op !== 'libRemove' && o.op !== 'libRestore') continue;
+    const id = Number(o.args[0]);
+    if (id > 0) last.set(id, o.op);
+  }
+  if (!last.size) return lib;
+  return lib.filter((t) => last.get(t.id) !== 'libRemove');
+}
+
+// Libreria nota al telefono: ultima copia del PC + righe "solo telefono",
+// meno i soft-delete ancora in coda.
 function knownLibrary(): LibraryTrack[] {
-  const lib = readJson<LibraryTrack[]>(`mh-lib-cache:u${myUserId()}`, []);
+  const raw = readJson<LibraryTrack[]>(`mh-lib-cache:u${myUserId()}`, []);
+  const lib = Array.isArray(raw) ? raw : [];
   const have = new Set(lib.map((t) => t.id));
   const ix = phoneIndex();
   for (const [k, m] of Object.entries(ix)) {
     const id = Number(k);
     if (!have.has(id) && m) lib.push({ ...m, id, phoneOnly: id <= 0 || undefined });
   }
-  return Array.isArray(lib) ? lib : [];
+  return applyPendingLibOps(lib);
 }
 
 // TrackRef qualsiasi → riga di playlist (LibraryTrack): se è in libreria si
@@ -165,6 +183,11 @@ export function localTaste(kind?: string, signalsOnly = false): TasteRow[] {
   // parziali contano come evento ma non muovono i gusti.
   for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter(after)) bump(e.artist, listenTasteWeight(e.playedS ?? 0, e.durationS));
   for (const l of readJson<{ liked: boolean; t?: TrackRef; ts?: number }[]>(`mh-pending-likes:u${u}`, []).filter(after)) bump(l.t?.artist, signalWeight(l.liked ? 'like' : 'unlike'));
+  // Seed di onboarding accodati (op 'tasteSeed', args [nomi]): sul PC ogni
+  // artista vale SEED_WEIGHT (engine.seedTaste) — qui lo stesso peso, così
+  // "costruisco i mix sui tuoi artisti" è vero già a PC spento, non dopo il drain.
+  for (const o of readJson<PendingPlOp[]>(PL_KEY(), []).filter(after))
+    if (o.op === 'tasteSeed') for (const n of (o.args[0] as string[]) ?? []) bump(n, SEED_WEIGHT);
   const lib = signalsOnly || resetTs ? [] : knownLibrary();
   for (const t of lib) { if (t.liked) bump(t.artist, signalWeight('like')); if (t.playCount) bump(t.artist, Math.min(5, t.playCount * 0.3)); }
   const artists = [...w.entries()].map(([value, weight]) => ({ kind: 'artist', value, weight }));
@@ -198,6 +221,11 @@ export function localSkipKeys(): Set<string> {
   const u = myUserId();
   const resetTs = pendingTasteResetTs();
   const out = new Set<string>();
+  // Copia cachata dei "da non riproporre" del PC (remoteApi.library.negatives):
+  // deriva dagli eventi storici, che un tasteReset NON cancella — per questo
+  // la cache resta valida anche dopo un reset accodato (parità col server).
+  const neg = readJson<{ at?: number; keys?: string[] }>(`mh-neg-cache:u${u}`, {});
+  for (const k of neg.keys ?? []) out.add(k);
   for (const e of readJson<Ev[]>(`mh-pending-events:u${u}`, [])) {
     if ((e.type === 'skip' || e.type === 'hide') && (e.ts ?? 0) > resetTs && e.artist && e.title) {
       out.add(trackBaseKey(e.artist, e.title));

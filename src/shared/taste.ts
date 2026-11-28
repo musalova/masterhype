@@ -42,6 +42,12 @@ export const SIGNAL_WEIGHT: Record<string, number> = {
 };
 export const signalWeight = (type: string): number => SIGNAL_WEIGHT[type] ?? 0;
 
+// Artista scelto in onboarding (lib:tasteSeed): pesa come 2 like. Stessa
+// costante su PC (engine.seedTaste) e telefono (localData.localTaste) —
+// un seed fatto a PC spento deve influenzare i gusti locali come quelli
+// arrivati via drain.
+export const SEED_WEIGHT = 6;
+
 // Completamento ascolto → peso gusto. Stessa regola su PC e telefono:
 // ≥85% della durata (o ≥4 min senza durata nota) = ascolto completo (+1.2,
 // come un mezzo like); ≥25% E ≥30s = parziale (evento registrato, gusto 0);

@@ -1,4 +1,12 @@
 {
+  "0.5.19": [
+    "A PC spento i brani eliminati dal telefono non ricompaiono più al riavvio",
+    "Gli artisti scelti alla prima apertura contano subito per mix e suggerimenti, anche senza PC",
+    "La Home non perde più i consigli già pronti quando il PC non risponde",
+    "Se la radio resta senza brani simili te lo dice, invece di fermarsi in silenzio",
+    "Le scalette sul telefono non ripropongono più i brani saltati in passato sul PC",
+    "La cronologia delle ricerche è separata per ogni profilo"
+  ],
   "0.5.18": [
     "Stazioni e radio di genere fedeli al tema: niente più rap in Rock o pop in Techno",
     "Rigenera propone una scaletta davvero nuova al posto della stessa rimescolata",

@@ -11,7 +11,7 @@
 
 import { getDb } from '../db';
 import { bumpTaste, tasteProfile } from './library';
-import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist } from '../../shared/taste';
+import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT } from '../../shared/taste';
 import { charts } from './ytmusic';
 import { deezerChart, deezerArtistTop, itunesArtistGenre } from './sources';
 import { getSettings } from '../settings';
@@ -206,7 +206,7 @@ export async function onboardArtists(): Promise<OnboardArtist[]> {
 export async function seedTaste(names: string[], u: number): Promise<void> {
   for (const n of names.slice(0, 20)) {
     if (!n?.trim()) continue;
-    bumpTaste('artist', n, 6, u);
+    bumpTaste('artist', n, SEED_WEIGHT, u);
     // Un top brano per artista come "like remoto" no — solo profilo. Ma i tag
     // dell'artista arricchiscono i generi (import dinamico: evita il ciclo).
     // artistGenreTags = cascata Last.fm→iTunes→MusicBrainz: senza chiave il
