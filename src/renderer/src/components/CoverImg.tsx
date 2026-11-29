@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Disc3 } from 'lucide-react';
 import { useApp } from '../store';
@@ -45,16 +45,25 @@ export function CoverImg({ src, trackId, videoId, alt = '', className = '', icon
   }, [onPhone, pid]);
 
   const [step, setStep] = useState(0);
-  useEffect(() => setStep(0), [src, videoId, phoneCover]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setStep(0); setLoaded(false); }, [src, videoId, phoneCover]);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const chain = [...new Set([phoneCover, src, ...ytFallbacks(src, videoId)].filter((x): x is string => !!x))];
   const cur = chain[step];
+  // Cache-hit: onLoad NON parte per un'immagine già completa al mount —
+  // senza il check resterebbe opacity 0 per sempre.
+  useEffect(() => {
+    if (cur && imgRef.current?.complete && imgRef.current.naturalWidth > 0) setLoaded(true);
+  }, [cur]);
   if (!cur) {
     if (icon === null) return null;
     return <div className="w-full h-full flex items-center justify-center">{icon ?? <Disc3 size={18} className="text-dim" />}</div>;
   }
   return (
-    <img src={cur} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async"
-      className={className} onError={() => setStep((s) => s + 1)} />
+    <img ref={imgRef} src={cur} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async"
+      className={className} onError={() => setStep((s) => s + 1)}
+      onLoad={() => setLoaded(true)}
+      style={{ opacity: loaded ? 1 : 0, transition: 'opacity .3s ease, transform .35s ease' }} />
   );
 }

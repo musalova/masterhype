@@ -235,8 +235,13 @@ export default function Sidebar() {
             const on = !moreActive && activeId === id;
             return (
               <button key={id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(id)} className={itemCls(id, on)}>
-                <Icon size={18} className={on ? 'text-accent' : ''} />
-                <span className="flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">{label}</span>
+                {/* Pill che scivola sul tab attivo (layoutId = transizione
+                    animata tra le posizioni; su mobile è lei l'evidenziatore) */}
+                {on && <motion.span layoutId="mnav-pill" initial={false}
+                  className="absolute inset-0 rounded-xl md:hidden"
+                  style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
+                <Icon size={18} className={`relative ${on ? 'text-accent' : ''}`} />
+                <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">{label}</span>
                 {id === 'library' && active > 0 && (
                   <span title={`${active} download in corso`}
                     className="text-[10px] bg-accent2 text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{active}</span>
@@ -246,8 +251,11 @@ export default function Sidebar() {
           })}
           <button data-active={moreActive || sheet ? 1 : 0} aria-current={moreActive ? 'page' : undefined} aria-label="Altro — tutte le funzioni"
             onClick={() => setSheet((v) => !v)} className={itemCls('cd', moreActive || sheet)}>
-            <Menu size={18} className={moreActive ? 'text-accent' : ''} />
-            <span className="flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">Altro</span>
+            {(moreActive || sheet) && <motion.span layoutId="mnav-pill" initial={false}
+              className="absolute inset-0 rounded-xl md:hidden"
+              style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
+            <Menu size={18} className={`relative ${moreActive ? 'text-accent' : ''}`} />
+            <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">Altro</span>
             {(cdCount > 0 || active > 0) && (
               <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{cdCount + active}</span>
             )}

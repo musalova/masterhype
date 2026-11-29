@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { X, Disc3, VideoOff, Radio, Trash2, Shuffle, Repeat, Repeat1, Moon, Maximize2, Minimize2, PictureInPicture2, Clapperboard, PanelRightOpen, Volume2, VolumeX, Play, Pause, SkipBack, SkipForward, Loader2 } from 'lucide-react';
 import { usePersistedState, useDeviceState } from '../persist';
 import { MUTED_KEY } from '../storePersist';
@@ -295,7 +295,9 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const iconBtn = 'w-9 h-9 rounded-full bg-black/40 backdrop-blur border border-white/10 text-white/85 hover:text-white hover:bg-black/60 flex items-center justify-center transition-colors disabled:opacity-40';
 
   const videoBox = (
-    <div className="relative w-full h-full flex items-center justify-center">
+    <motion.div key={cur.videoId ?? 'none'} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.4, ease: 'easeOut' }}
+      className="relative w-full h-full flex items-center justify-center">
       {vSrc ? (
         <video ref={setVEl} src={vSrc} muted playsInline autoPlay={playing}
           onLoadedMetadata={(e) => { e.currentTarget.muted = true; try { e.currentTarget.currentTime = time; } catch { /* */ } }}
@@ -329,7 +331,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
           {synced[actIdx + 1] && <div className="mt-2 text-base md:text-xl text-white/55 text-center drop-shadow-lg">{synced[actIdx + 1].text}</div>}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 
   return (
@@ -344,9 +346,14 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
       {/* Header */}
       <div className={`relative flex items-center gap-3 px-5 md:px-6 py-3 shrink-0 transition-opacity duration-300 max-md:flex-wrap max-md:gap-y-2 ${hideUi ? 'opacity-0' : 'opacity-100'}`}>
         <div className="min-w-0 flex-1 max-md:w-full max-md:flex-none">
-          <div className="text-[10px] font-bold tracking-[0.2em] text-white/50 uppercase">In riproduzione{isLocal ? ' · file locale' : ''}</div>
-          <div className="text-base font-bold truncate leading-tight">{cur.title}</div>
-          <div className="text-xs text-white/70 truncate">{cur.artist}</div>
+          {/* Cambio brano: titolo+artista scorrono (popLayout: niente salto) */}
+          <AnimatePresence initial={false} mode="popLayout">
+            <motion.div key={cur.videoId ?? cur.title} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.18, ease: 'easeOut' }}>
+              <div className="text-[10px] font-bold tracking-[0.2em] text-white/50 uppercase">In riproduzione{isLocal ? ' · file locale' : ''}</div>
+              <div className="text-base font-bold truncate leading-tight">{cur.title}</div>
+              <div className="text-xs text-white/70 truncate">{cur.artist}</div>
+            </motion.div>
+          </AnimatePresence>
         </div>
         {/* Su mobile i toggle secondari escono dalla mini-bar e vivono qui */}
         <div className="flex items-center gap-3 md:hidden shrink-0">

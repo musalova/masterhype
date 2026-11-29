@@ -1,4 +1,11 @@
 {
+  "0.5.21": [
+    "Passare da una schermata all'altra è più fluido, con una transizione morbida",
+    "Quando cambia il brano, titolo e copertina scorrono via con un'animazione",
+    "Le copertine appaiono in dissolvenza invece di scattare all'improvviso",
+    "Sul telefono una luce scivola sotto la voce del menu quando cambi sezione",
+    "Caricamenti e riquadri vuoti entrano più dolcemente"
+  ],
   "0.5.20": [
     "Il banner \"PC non raggiungibile\" non copre più i titoli delle schermate",
     "Sul telefono il menu in basso evidenzia una sola voce alla volta: niente più doppie luci",

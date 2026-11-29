@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Disc3, Heart, ThumbsDown, Shuffle, Repeat, Repeat1, ListMusic, Radio, Waves, ChevronUp, Loader2, SlidersHorizontal, TriangleAlert } from 'lucide-react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useApp, notePlaybackPos, pickNextIndex } from '../store';
 import { api, mediaUrl, isRemote } from '../api';
 import { useDeviceState } from '../persist';
@@ -739,25 +739,35 @@ export default function PlayerBar() {
           const a = el();
           if (a) a.currentTime = Math.min(Math.max(0, dur - 0.5), Math.max(0, (e.clientX - r.left) / r.width * dur));
         }}>
-        <div className="h-[3px] bg-gradient-to-r from-accent to-accent2"
+        <div className="h-[3px] bg-gradient-to-r from-accent to-accent2 transition-[width] duration-300 ease-linear"
           style={{ width: `${dur ? Math.min(100, (time / dur) * 100) : 0}%` }} />
       </div>
 
       <div className="flex items-center gap-3 w-64 min-w-0 max-md:flex-1 max-md:gap-2">
-        <button onClick={() => cur && setNpOpen(true)} disabled={!cur}
-          title="Apri video e testo"
-          className={`w-12 h-12 rounded-md bg-panel2 overflow-hidden shrink-0 flex items-center justify-center
-            cursor-pointer hover:ring-1 hover:ring-accent/60 transition-shadow ${player.playing ? 'glow' : ''}`}>
-          <CoverImg src={cur?.thumbnail} trackId={cur?.id} videoId={cur?.videoId}
-            className="w-full h-full object-cover"
-            icon={<Disc3 size={22} className={`text-dim ${player.playing ? 'spin-slow text-accent' : ''}`} />} />
-        </button>
-        <div className="min-w-0 flex-1" onClick={() => cur && setNpOpen(true)} role="button">
-          <div className="text-sm font-semibold truncate">{cur?.title ?? 'Il prossimo ascolto ti aspetta'}</div>
-          <div className={`text-xs truncate ${loading && phaseLabel ? 'text-accent/80' : 'text-dim'}`}>
-            {loading && phaseLabel ? phaseLabel : (cur?.artist ?? 'Nessuna traccia')}
-          </div>
-        </div>
+        {/* Cambio brano: copertina crossfade+scale, titolo che scorre dal
+            basso — popLayout tiene il layout fermo durante la dissolvenza */}
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.button key={cur?.videoId ?? 'none'} onClick={() => cur && setNpOpen(true)} disabled={!cur}
+            initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.7 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            title="Apri video e testo"
+            className={`w-12 h-12 rounded-md bg-panel2 overflow-hidden shrink-0 flex items-center justify-center
+              cursor-pointer hover:ring-1 hover:ring-accent/60 transition-shadow ${player.playing ? 'glow' : ''}`}>
+            <CoverImg src={cur?.thumbnail} trackId={cur?.id} videoId={cur?.videoId}
+              className="w-full h-full object-cover"
+              icon={<Disc3 size={22} className={`text-dim ${player.playing ? 'spin-slow text-accent' : ''}`} />} />
+          </motion.button>
+        </AnimatePresence>
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.div key={cur?.videoId ?? 'none'} className="min-w-0 flex-1" onClick={() => cur && setNpOpen(true)} role="button"
+            initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -7 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}>
+            <div className="text-sm font-semibold truncate">{cur?.title ?? 'Il prossimo ascolto ti aspetta'}</div>
+            <div className={`text-xs truncate ${loading && phaseLabel ? 'text-accent/80' : 'text-dim'}`}>
+              {loading && phaseLabel ? phaseLabel : (cur?.artist ?? 'Nessuna traccia')}
+            </div>
+          </motion.div>
+        </AnimatePresence>
         {cur && (
           <>
             <button onClick={() => toggleLike(cur)}

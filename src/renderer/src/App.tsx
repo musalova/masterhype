@@ -35,6 +35,9 @@ const screens = {
   cd: CdBuilder, trends: Trends, assistant: Assistant, downloads: Downloads, settings: Settings,
 };
 
+// I chunk delle schermate lazy sono precaricati a idle nel mount effect
+// (import() stesso specifier → stessa cache moduli: navigazione istantanea).
+
 // Banner "PC non raggiungibile": informativo e contestuale — se il telefono
 // ha internet la modalità autonoma (YouTube diretto) copre ricerca e streaming;
 // senza rete restano i brani scaricati sul telefono. Retry auto via SSE/backoff
@@ -76,17 +79,22 @@ function OfflineBanner() {
   return (
     <AnimatePresence>
       {!on && !dismissed && (
-        <motion.div initial={{ y: -40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -40, opacity: 0 }}
-          className="relative z-[60] flex items-center justify-center gap-2.5 px-4 py-1.5 bg-amber-500/90 text-black text-xs font-medium shrink-0">
-          <WifiOff size={13} className="shrink-0" />
-          <span className="truncate">{msg}</span>
-          <button onClick={retryNow} className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/15 hover:bg-black/25 font-bold">
-            <RefreshCw size={11} /> Riprova
-          </button>
-          <button onClick={() => setDismissed(true)} title="Nascondi finché il PC non torna"
-            className="shrink-0 p-0.5 rounded hover:bg-black/15" aria-label="Chiudi">
-            <X size={13} />
-          </button>
+        /* height 'auto'↔0: il banner entra in flusso — aprire/chiudere
+           spinge il contenuto con una dissolvenza d'altezza, non uno scatto */
+        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }}
+          className="relative z-[60] shrink-0 overflow-hidden bg-amber-500/90 text-black md:rounded-xl">
+          <div className="flex items-center justify-center gap-2.5 px-4 py-1.5 text-xs font-medium">
+            <WifiOff size={13} className="shrink-0" />
+            <span className="truncate">{msg}</span>
+            <button onClick={retryNow} className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/15 hover:bg-black/25 font-bold">
+              <RefreshCw size={11} /> Riprova
+            </button>
+            <button onClick={() => setDismissed(true)} title="Nascondi finché il PC non torna"
+              className="shrink-0 p-0.5 rounded hover:bg-black/15" aria-label="Chiudi">
+              <X size={13} />
+            </button>
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
@@ -336,9 +344,14 @@ export default function App() {
               mode="wait" resterebbe bloccato sulla schermata vecchia per sempre */}
           <Suspense fallback={<ScreenLoader screen={screen} />}>
             <AnimatePresence mode="wait">
+              {/* Transizione schermate: uscita rapida e compatta, entrata
+                  dal basso con ritorno elastico leggero — cubic ease-out
+                  "quint" (come iOS/YouTube Music) */}
               <motion.div key={screen} className="h-full"
-                initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.15 }}>
+                initial={{ opacity: 0, y: 14, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.99, transition: { duration: 0.12, ease: 'easeIn' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}>
                 {/* key={screen}: il boundary si resetta a ogni cambio schermata */}
                 <ScreenErrorBoundary key={screen}><Screen /></ScreenErrorBoundary>
               </motion.div>

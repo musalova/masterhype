@@ -34,7 +34,9 @@
 
 /* Perf liste lunghe: le righe fuori schermo non vengono impaginate né dipinte */
 .row-cv { content-visibility: auto; contain-intrinsic-size: auto 60px; }
-.track-row { min-height: 60px; border-radius: 12px; }
+.track-row { min-height: 60px; border-radius: 12px; transition: background-color .2s ease, box-shadow .25s ease, color .15s ease; }
+/* Cambio brano corrente: la riga evidenziata "migra" con una dissolvenza
+   invece di un salto istantaneo (shadow+background transizionano) */
 .track-row[data-current='true'] { background: color-mix(in srgb, var(--color-accent) 7%, transparent); box-shadow: inset 2px 0 var(--color-accent); }
 
 /* Karaoke in modalità cinema: la riga nuova sale e appare */
@@ -103,7 +105,9 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 
 /* Skeleton shimmer */
 .skeleton { position: relative; overflow: hidden; }
-.loading-state { width: 100%; min-width: 0; }
+/* Ingresso ritardato di 60ms: un caricamento sotto quella soglia non
+   "lampeggia" mai lo skeleton — oltre, appare con un salto morbido */
+.loading-state { width: 100%; min-width: 0; animation: fadeUp .28s ease .06s both; }
 .loading-heading { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; min-height: 56px; }
 .loading-disc { position: relative; display: grid; place-items: center; width: 42px; height: 42px; flex-shrink: 0; border: 1px solid var(--color-line); border-radius: 50%; background: var(--color-panel); }
 .loading-disc::before { content: ''; position: absolute; inset: 5px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--color-accent) 18%, transparent); }
@@ -285,6 +289,8 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .poster:hover .poster-img {
   box-shadow: 0 16px 32px -12px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
+/* Zoom interno della copertina all'hover (Netflix): solo transform su GPU */
+.poster:hover .poster-img img { transform: scale(1.07); }
 /* Tendina scura + play centrale all'hover, stile Netflix */
 .poster .poster-veil {
   position: absolute; inset: 0; border-radius: 10px;
@@ -371,7 +377,10 @@ select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px sol
 .sidebar-brand { padding: 8px 18px 28px; }
 .nav-item { min-height: 46px; border: 1px solid transparent; }
 .nav-item[data-active='1'] { color: var(--color-accent); border-color: color-mix(in srgb, var(--color-accent) 16%, transparent); background: color-mix(in srgb, var(--color-accent) 9%, transparent); }
-.nav-item[data-active='1']::before { content: ''; width: 3px; height: 16px; position: absolute; left: -1px; border-radius: 3px; background: var(--color-accent); }
+/* Barra accent sempre presente ma trasparente → entra in dissolvenza
+   (prima "poppava" dal nulla a ogni cambio voce) */
+.nav-item::before { content: ''; width: 3px; height: 16px; position: absolute; left: -1px; border-radius: 3px; background: var(--color-accent); opacity: 0; transition: opacity .2s ease; }
+.nav-item[data-active='1']::before { opacity: 1; }
 .nav-item svg { stroke-width: 1.7; }
 .player-bar { border-top: 1px solid var(--color-line); background: var(--color-bg); }
 .player-bar input[type='range'] { height: 20px; }
@@ -390,8 +399,12 @@ select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px sol
 .section-title { margin-bottom: 18px; }
 .section-title h2 { font-size: 20px; font-weight: 650; letter-spacing: -.035em; }
 .section-title p { margin-top: 5px; line-height: 1.6; }
-.empty-state { padding: 56px 24px; border: 1px dashed var(--color-line); border-radius: 20px; background: color-mix(in srgb, var(--color-panel) 50%, transparent); }
-.empty-state-icon { padding: 18px; border-radius: 22px; color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, transparent); margin-bottom: 20px; }
+.empty-state { padding: 56px 24px; border: 1px dashed var(--color-line); border-radius: 20px; background: color-mix(in srgb, var(--color-panel) 50%, transparent); animation: fadeUp .35s ease .05s both; }
+.empty-state-icon { padding: 18px; border-radius: 22px; color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, transparent); margin-bottom: 20px; animation: fadeUp .4s ease .1s backwards; }
+/* Sezioni Home: ogni shelf/apparizione entra dal basso con un piccolo
+   ritardo — il montaggio "a cascata" delle sezioni dati-dipendenti diventa
+   una coreografia invece di un pop-in casuale */
+.home-sections > section { animation: fadeUp .4s ease .06s both; }
 .station-art { isolation: isolate; overflow: hidden; min-width: 0; background-blend-mode: soft-light; background-color: #1a2129; }
 .station-art::before { content: ''; position: absolute; z-index: -1; width: 160px; height: 160px; border: 1px solid #ffffff24; border-radius: 50%; right: -54px; top: -72px; box-shadow: 0 0 0 18px #ffffff08, 0 0 0 36px #ffffff06, 0 0 0 54px #ffffff04; pointer-events: none; }
 .station-art::after { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(0deg, #0007, transparent 85%); pointer-events: none; }
@@ -408,7 +421,9 @@ select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px sol
   .app-sidebar { height: var(--mobile-nav-height); border: 0; border-top: 1px solid var(--color-line); border-radius: 0; background: var(--color-bg); }
   .app-sidebar nav { height: 64px; flex: 1; }
   .nav-item { min-height: 52px; border: 0; border-radius: 12px; gap: 5px; }
-  .nav-item[data-active='1'] { background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+  /* Il fondo del tab attivo lo porta la pill animata (layoutId): il CSS
+     resta solo per il colore del testo — doppia tinta = alone sporco */
+  .nav-item[data-active='1'] { background: transparent; border-color: transparent; }
   .nav-item[data-active='1']::before { display: none; }
   .nav-item svg { width: 20px; height: 20px; }
   .player-bar { margin-bottom: var(--mobile-nav-height); padding-inline: 12px; background: var(--color-panel); }
@@ -427,7 +442,7 @@ select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px sol
   .toast-stack { width: auto; left: 16px; right: 16px; }
 }
 @media (hover: none) {
-  .card-hover:hover, .poster:hover, .theme-swatch:hover { transform: none; }
+  .card-hover:hover, .poster:hover, .theme-swatch:hover, .poster:hover .poster-img img { transform: none; }
   .shelf-arrow { display: none; }
   .poster .poster-veil { opacity: 1; background: none; justify-content: flex-end; padding: 0 8px 8px; }
   .poster .poster-veil > span { width: 32px; height: 32px; background: #10191cdb; color: #fff; border: 1px solid #ffffff30; }

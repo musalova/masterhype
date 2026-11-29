@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, GripVertical, ListX, ListPlus } from 'lucide-react';
 import { motion, Reorder, useDragControls } from 'framer-motion';
 import { useApp } from '../store';
@@ -70,9 +70,13 @@ function QRow({ t, i: _i, active, playing, onPlay, onRemove, onDragStart }: {
   onPlay: () => void; onRemove: () => void; onDragStart: () => void;
 }) {
   const controls = useDragControls();
+  const rowRef = useRef<HTMLLIElement>(null);
+  // All'apertura il brano corrente è centrato — solo al mount: se l'utente
+  // scorre mentre ascolta, la vista non lo "riaggancia" a ogni cambio.
+  useEffect(() => { if (active) rowRef.current?.scrollIntoView({ block: 'center' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Reorder.Item value={t} dragListener={false} dragControls={controls} onDragStart={onDragStart}
-      className={`group flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-panel2/70 ${active ? 'bg-accent/10' : ''}`}
+    <Reorder.Item ref={rowRef} value={t} dragListener={false} dragControls={controls} onDragStart={onDragStart}
+      className={`group flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-panel2/70 transition-colors ${active ? 'bg-accent/10' : ''}`}
       onClick={onPlay}>
       <button onPointerDown={(e) => { e.stopPropagation(); controls.start(e); }} onClick={(e) => e.stopPropagation()}
         aria-label={`Trascina ${t.title}`} title="Trascina per riordinare"
