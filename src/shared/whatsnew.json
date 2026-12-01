@@ -1,4 +1,12 @@
 {
+  "0.5.22": [
+    "Il pollice in giù non salta più due brani per errore: passa solo al brano dopo",
+    "Riordinare la coda trascinando funziona anche per spostamenti lunghi: i brani non tornano più indietro",
+    "Nella vista a copertine della Libreria ogni brano ha il suo menu: preferiti, CD, coda e playlist senza cambiare vista",
+    "Nel player a schermo intero arrivano cuore e pollice in giù, e anche sul telefono la coda si riordina trascinando",
+    "Le stazioni restano fedeli al loro tema anche quando avvii un singolo brano dalla scaletta",
+    "La ricerca non mostra più un riquadro vuoto in fondo alla pagina"
+  ],
   "0.5.21": [
     "Passare da una schermata all'altra è più fluido, con una transizione morbida",
     "Quando cambia il brano, titolo e copertina scorrono via con un'animazione",
@@ -95,36 +103,13 @@
     "Quando YouTube cambia qualcosa, l'app del telefono aggiorna da sola le connessioni senza aspettare una nuova versione",
     "Se usi Tailscale, Impostazioni ti dice che il telefono funziona anche fuori casa"
   ],
-  "0.4.1": [
-    "Il telefono ora funziona anche lontano da casa o a PC spento: cerca, ascolta e scarica musica da solo",
-    "Aggiornamenti automatici più semplici su PC e telefono, senza pairing obbligatorio",
-    "Ricerca migliorata: artisti e brani si trovano più facilmente",
-    "Correzioni di stabilità"
-  ],
-  "0.4.2": [
-    "Stazioni e radio ora seguono davvero i tuoi gusti: contano artisti preferiti, generi e brani saltati",
-    "Gli artisti che segnali come \"non mi piace\" non tornano più nelle stazioni",
-    "\"La tua stazione\" parte subito anche con un profilo nuovo, dai brani che ti piacciono",
-    "Copertine più affidabili: se un'immagine manca viene recuperata in automatico, niente più icone rotte"
-  ],
-  "0.5.0": [
-    "Ogni telefono accoppiato ha ora un accesso tutto suo e vede solo il suo profilo",
-    "Accoppiamento più sicuro: il QR vale una sola volta e scade dopo pochi minuti",
-    "I codici di accesso non compaiono più nei link: meno rischi di lasciare tracce"
-  ],
-  "0.5.1": [
-    "Nuovo pulsante \"Scollega tutti\" nelle Impostazioni: se sospetti che qualcuno abbia il tuo codice, scollega ogni telefono in un colpo solo",
-    "App del telefono più sicura: aggiornamenti firmati in modo definitivo e modalità debug disattivata",
-    "Correzioni di stabilità"
-  ],
-  "0.5.2": [
-    "Aggiornamenti automatici attivi da subito, senza configurare niente: PC e telefono si aggiornano da soli",
-    "Il telefono non scambia più un PC lento per un PC spento: ricerche e suggerimenti lunghi non fanno più apparire il banner di errore"
-  ],
-  "0.5.3": [
-    "Quando la memoria del telefono è piena, i download più vecchi fanno spazio da soli ai nuovi",
-    "La dissolvenza tra i brani resta spenta sul telefono anche se è attiva sul PC",
-    "Verifica dispositivo più affidabile e correzioni di stabilità"
+  "0.5.5": [
+    "Gli aggiornamenti del telefono accettano solo app firmate con la stessa chiave: un PC falso sulla rete non può più proporre update ingannevoli",
+    "Le impostazioni lette dal telefono non rivelano più codici e password del PC",
+    "Nuova opzione per tenere il PC sveglio mentre il server è attivo: il telefono resta connesso anche se il PC va in standby",
+    "I download sul telefono sono più protetti contro la pulizia automatica della memoria",
+    "I suggerimenti musicali sul telefono ora ragionano esattamente come quelli del PC",
+    "Correzioni di stabilità e telemetria più precisa sullo streaming"
   ],
   "0.5.4": [
     "Se Android chiude l'app mentre ascolti, la musica riparte da dove si era fermata",
@@ -133,12 +118,35 @@
     "Se lo streaming fa fatica la app te lo dice, invece di restare ferma in silenzio",
     "I download sul telefono verificano che il file sia arrivato intero"
   ],
-  "0.5.5": [
-    "Gli aggiornamenti del telefono accettano solo app firmate con la stessa chiave: un PC falso sulla rete non può più proporre update ingannevoli",
-    "Le impostazioni lette dal telefono non rivelano più codici e password del PC",
-    "Nuova opzione per tenere il PC sveglio mentre il server è attivo: il telefono resta connesso anche se il PC va in standby",
-    "I download sul telefono sono più protetti contro la pulizia automatica della memoria",
-    "I suggerimenti musicali sul telefono ora ragionano esattamente come quelli del PC",
-    "Correzioni di stabilità e telemetria più precisa sullo streaming"
+  "0.5.3": [
+    "Quando la memoria del telefono è piena, i download più vecchi fanno spazio da soli ai nuovi",
+    "La dissolvenza tra i brani resta spenta sul telefono anche se è attiva sul PC",
+    "Verifica dispositivo più affidabile e correzioni di stabilità"
+  ],
+  "0.5.2": [
+    "Aggiornamenti automatici attivi da subito, senza configurare niente: PC e telefono si aggiornano da soli",
+    "Il telefono non scambia più un PC lento per un PC spento: ricerche e suggerimenti lunghi non fanno più apparire il banner di errore"
+  ],
+  "0.5.1": [
+    "Nuovo pulsante \"Scollega tutti\" nelle Impostazioni: se sospetti che qualcuno abbia il tuo codice, scollega ogni telefono in un colpo solo",
+    "App del telefono più sicura: aggiornamenti firmati in modo definitivo e modalità debug disattivata",
+    "Correzioni di stabilità"
+  ],
+  "0.5.0": [
+    "Ogni telefono accoppiato ha ora un accesso tutto suo e vede solo il suo profilo",
+    "Accoppiamento più sicuro: il QR vale una sola volta e scade dopo pochi minuti",
+    "I codici di accesso non compaiono più nei link: meno rischi di lasciare tracce"
+  ],
+  "0.4.2": [
+    "Stazioni e radio ora seguono davvero i tuoi gusti: contano artisti preferiti, generi e brani saltati",
+    "Gli artisti che segnali come \"non mi piace\" non tornano più nelle stazioni",
+    "\"La tua stazione\" parte subito anche con un profilo nuovo, dai brani che ti piacciono",
+    "Copertine più affidabili: se un'immagine manca viene recuperata in automatico, niente più icone rotte"
+  ],
+  "0.4.1": [
+    "Il telefono ora funziona anche lontano da casa o a PC spento: cerca, ascolta e scarica musica da solo",
+    "Aggiornamenti automatici più semplici su PC e telefono, senza pairing obbligatorio",
+    "Ricerca migliorata: artisti e brani si trovano più facilmente",
+    "Correzioni di stabilità"
   ]
 }

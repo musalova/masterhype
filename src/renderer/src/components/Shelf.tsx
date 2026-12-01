@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Play, Pause, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useApp } from '../store';
 import { CoverImg } from './CoverImg';
+import { TrackMenuButton } from './TrackMenu';
 import type { TrackRef, LibraryTrack } from '../../../shared/types';
 
 // Riga orizzontale stile Netflix: frecce ‹ › appaiono all'hover e scorrono la riga.
@@ -54,10 +55,10 @@ export function TrackPoster({ t, queue, i = 0, rank }: {
   const hi = t.thumbnail?.replace(/w\d+-h\d+/, 'w226-h226');
 
   return (
-    <motion.button onClick={() => play(t, queue)}
+    <motion.div onClick={() => play(t, queue)}
       initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.3, delay: Math.min(i, 10) * 0.04, ease: 'easeOut' }}
-      className="poster text-left w-40"
+      className="poster text-left w-40 cursor-pointer group/poster"
       title={`${t.artist} — ${t.title}`}>
       <div className="relative">
         {rank != null && (
@@ -80,11 +81,18 @@ export function TrackPoster({ t, queue, i = 0, rank }: {
             <div className="eq"><i /><i /><i /></div>
           </div>
         )}
+        {/* Menu ⋮ stile Spotify: la vista griglia aveva solo il play — like, CD,
+            coda e playlist erano raggiungibili solo tornando alla vista elenco */}
+        <div className="absolute top-1.5 left-1.5 opacity-0 group-hover/poster:opacity-100 max-md:opacity-100 transition-opacity"
+          onClick={(e) => e.stopPropagation()}>
+          <TrackMenuButton t={t}
+            btnClassName="w-7 h-7 rounded-full bg-black/65 backdrop-blur text-white/85 hover:text-white flex items-center justify-center shadow-lg" />
+        </div>
       </div>
       <div className="mt-2 px-0.5">
         <div className={`text-[13px] font-semibold truncate ${isCurrent ? 'text-accent' : ''}`}>{t.title}</div>
         <div className="text-[11px] text-dim truncate">{t.artist}</div>
       </div>
-    </motion.button>
+    </motion.div>
   );
 }

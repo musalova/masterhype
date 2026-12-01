@@ -4,7 +4,7 @@ import { pickFiles } from '../files';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useApp } from '../store';
 import { api, isRemote } from '../api';
-import { isOnline, pcGone, resyncWhen, syncNote } from '../remote';
+import { isOnline, pcGone, resyncWhen, syncNote, isStandalone } from '../remote';
 import { usePersistedState } from '../persist';
 import { queuePlOp } from '../pendingSync';
 import TrackRow from '../components/TrackRow';
@@ -179,10 +179,12 @@ export default function Library() {
               className={`text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 ${onlyLiked ? 'bg-accent text-white' : 'bg-panel2 hover:bg-line text-dim hover:text-txt'}`}>
               <Heart size={13} /> Preferiti
             </button>
-            <button onClick={addAllToCd}
-              className="text-xs px-3 py-1.5 rounded-lg bg-accent hover:bg-accent/80 text-white flex items-center gap-1.5 font-medium">
-              <Disc3 size={13} /> Tutto al CD
-            </button>
+            {!isStandalone() && (
+              <button onClick={addAllToCd}
+                className="text-xs px-3 py-1.5 rounded-lg bg-accent hover:bg-accent/80 text-white flex items-center gap-1.5 font-medium">
+                <Disc3 size={13} /> Tutto al CD
+              </button>
+            )}
           </div>
         } />
 
@@ -213,9 +215,11 @@ export default function Library() {
             <span className="text-sm font-medium text-accent">{sel.size} selezionati</span>
             {bulkBusy && <span className="text-[11px] text-dim flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {bulkBusy}</span>}
             <div className="flex-1" />
-            <button onClick={bulkCd} disabled={!!bulkBusy} className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white flex items-center gap-1.5 font-medium disabled:opacity-50">
-              <Disc3 size={13} /> Al CD
-            </button>
+            {!isStandalone() && (
+              <button onClick={bulkCd} disabled={!!bulkBusy} className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white flex items-center gap-1.5 font-medium disabled:opacity-50">
+                <Disc3 size={13} /> Al CD
+              </button>
+            )}
             <div className="relative">
               <button onClick={bulkPlaylist} disabled={!!bulkBusy} className="text-xs px-3 py-1.5 rounded-lg bg-panel hover:bg-line flex items-center gap-1.5 text-dim hover:text-txt disabled:opacity-50">
                 <ListPlus size={13} /> A playlist

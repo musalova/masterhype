@@ -617,7 +617,9 @@ export default function Search() {
         </div>
       )}
 
-      {!res && !loading && !artist && !panel && (
+      {/* Solo con una ricerca attiva: a pagina vergine (!q) c'è già la sezione
+          Sfoglia/Trend — questo box le si accodava sotto, duplicato incongruo */}
+      {q && !res && !loading && !artist && !panel && (
         <Empty icon={<SearchIcon size={40} />} title="Cerca la tua musica"
           sub="I risultati arrivano da YouTube Music: tracce audio ufficiali, pulite, senza gli effetti dei video." />
       )}

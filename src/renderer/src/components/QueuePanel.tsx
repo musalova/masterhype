@@ -12,7 +12,11 @@ export default function QueuePanel({ onClose }: { onClose: () => void }) {
   const { player, playAt, removeFromQueue, moveQueue, clearQueue, saveQueueAsPlaylist } = useApp();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
-  const dragIdx = useRef(-1);
+  // Il brano trascinato per IDENTITÀ, non per indice: dopo il primo moveQueue
+  // gli indici della coda cambiano e un indice fissato al dragStart punta a un
+  // brano diverso — oltre il primo spostamento il drag muoveva la riga sbagliata
+  // o nulla, e al rilascio il brano "tornava indietro".
+  const dragItem = useRef<(TrackRef & { local?: boolean }) | null>(null);
 
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
@@ -48,15 +52,18 @@ export default function QueuePanel({ onClose }: { onClose: () => void }) {
       <div className="overflow-y-auto flex-1 py-1">
         <Reorder.Group axis="y" values={player.queue}
           onReorder={(ord: (TrackRef & { local?: boolean })[]) => {
-            const to = dragIdx.current >= 0 ? ord.indexOf(player.queue[dragIdx.current]) : -1;
-            if (to >= 0) moveQueue(dragIdx.current, to);
+            const item = dragItem.current;
+            if (!item) return;
+            const to = ord.indexOf(item);
+            const from = player.queue.indexOf(item);
+            if (to >= 0 && from >= 0 && from !== to) moveQueue(from, to);
           }}
           className="list-none">
           {player.queue.map((t, i) => (
             <QRow key={`${t.videoId}-${i}`} t={t} i={i}
               active={i === player.queueIndex} playing={player.playing}
               onPlay={() => playAt(i)} onRemove={() => removeFromQueue(i)}
-              onDragStart={() => { dragIdx.current = i; }} />
+              onDragStart={() => { dragItem.current = t; }} />
           ))}
         </Reorder.Group>
         {player.queue.length === 0 && <div className="px-4 py-6 text-xs text-dim text-center">Coda vuota — riproduci un brano.</div>}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Radio, Plus, Heart, Zap, AudioLines, ListMusic, Settings as SettingsIcon, Search, User, Check, Loader2 } from 'lucide-react';
+import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Radio, Plus, Zap, AudioLines, ListMusic, Settings as SettingsIcon, Search, User, Check, Loader2 } from 'lucide-react';
 import { useApp } from '../store';
 import { api, isRemote } from '../api';
-import { isOnline, resyncWhen, pcGone } from '../remote';
+import { isOnline, resyncWhen, pcGone, isStandalone } from '../remote';
 import { usePersistedState } from '../persist';
 import { Shelf, TrackPoster } from '../components/Shelf';
 import { CoverImg } from '../components/CoverImg';
@@ -247,6 +247,9 @@ export default function Home() {
   const hour = new Date().getHours();
   const greet = hour < 13 ? 'Buongiorno' : hour < 19 ? 'Buon pomeriggio' : 'Buonasera';
   const cdMin = cdQueue.reduce((s, t) => s + (t.durationS ?? 210), 0) / 60;
+  // Stessa capienza scelta nel CD Builder (74/80): banner e Builder devono
+  // mostrare la stessa verità — prima qui era hardcoded a 80
+  const [audioCap] = usePersistedState('mh-pref-audiocap', 80);
 
   // Il titolo in vetrina: primo suggerimento, altrimenti primo in classifica
   const hero = sugg[0] ?? charts[0];
@@ -318,10 +321,12 @@ export default function Home() {
                 <button onClick={() => nav('assistant')} className="btn-hero btn-hero-ghost">
                   <Wand2 size={17} /> Componi un CD
                 </button>
-                <button onClick={() => void useApp.getState().downloadToCd(hero)}
-                  className="btn-hero btn-hero-ghost max-md:!hidden" title="Scarica e aggiungi al CD">
-                  <Plus size={18} /> CD
-                </button>
+                {!isStandalone() && (
+                  <button onClick={() => void useApp.getState().downloadToCd(hero)}
+                    className="btn-hero btn-hero-ghost max-md:!hidden" title="Scarica e aggiungi al CD">
+                    <Plus size={18} /> CD
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>
@@ -348,9 +353,9 @@ export default function Home() {
           <QuickTile i={0} icon={Sparkles} name="Il tuo mix" autoId="mix" grad="from-accent to-accent2" />
           <QuickTile i={1} icon={Flame} name="Più ascoltate" autoId="top" grad="from-amber-500 to-red-500" />
           <QuickTile i={2} icon={Zap} name="Scoperte per te" autoId="scoperte" grad="from-emerald-500 to-teal-400" />
-          <QuickTile i={3} icon={Heart} name="Nuove uscite" autoId="nuove" grad="from-amber-500 to-orange-400" />
+          <QuickTile i={3} icon={AudioLines} name="Nuove uscite" autoId="nuove" grad="from-amber-500 to-orange-400" />
           <QuickTile i={4} icon={Radio} name="La tua stazione" stationId="per-te" grad="from-teal-500 to-cyan-400" />
-          <QuickTile i={5} icon={Flame} name="Novità per te" stationId="novita-te" grad="from-yellow-500 to-amber-400" />
+          <QuickTile i={5} icon={TrendingUp} name="Novità per te" stationId="novita-te" grad="from-yellow-500 to-amber-400" />
         </div>
 
         {/* CD in lavorazione: banner compatto */}
@@ -363,9 +368,9 @@ export default function Home() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold">CD in lavorazione · {cdQueue.length} brani</div>
-              <div className="mt-1.5 max-w-xs"><ProgressBar pct={(cdMin / 80) * 100} /></div>
+              <div className="mt-1.5 max-w-xs"><ProgressBar pct={(cdMin / audioCap) * 100} /></div>
             </div>
-            <div className="text-xs text-dim">{cdMin.toFixed(0)} / 80 min</div>
+            <div className="text-xs text-dim">{cdMin.toFixed(0)} / {audioCap} min</div>
             <span className="text-xs text-accent font-medium flex items-center gap-1">Continua <ArrowRight size={13} /></span>
           </motion.button>
         )}

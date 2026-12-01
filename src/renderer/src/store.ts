@@ -345,7 +345,11 @@ export const useApp = create<AppState>((set, get) => ({
     if (found < 0 && index == null) { q = [t as TrackRef & { local?: boolean }]; found = 0; }
     const i = index ?? found;
     const current = (q[i] ?? t) as TrackRef & { local?: boolean };
-    set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current, playing: true, radio: radio ?? s.player.radio, stationCtx: radio === true ? s.player.stationCtx : undefined } }));
+    // radio===true (riga di una stazione): il contesto è la stazione APERTA
+    // (stationSel), non quello della riproduzione precedente — prima il play di
+    // una singola riga ereditava il ctx di un'altra stazione o nessuno, e la
+    // continuazione radio a fine coda derivava fuori tema.
+    set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current, playing: true, radio: radio ?? s.player.radio, stationCtx: radio === true ? (selCtx(s.stationSel) ?? s.player.stationCtx) : undefined } }));
     get().recordRemote(current, 'play');
     // Apprendimento ricerca: se il brano viene dai risultati dell'ultima query,
     // ricorda la scelta → alla prossima ricerca uguale arriva in cima.

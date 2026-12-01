@@ -775,7 +775,10 @@ export default function PlayerBar() {
               title={curLiked ? 'Togli dai preferiti' : 'Mi piace'}>
               <Heart size={16} fill={curLiked ? 'currentColor' : 'none'} className={curLiked ? 'text-accent' : ''} />
             </button>
-            <button onClick={() => { dislike(cur); if (time < 25) next(); }}
+            {/* Niente next() extra: dislike() rimuove il brano dalla coda e la
+                rimozione del brano in riproduzione avanza già da sola — un next
+                qui saltava ANCHE il brano rimpiazzo (doppio skip entro i 25s) */}
+            <button onClick={() => dislike(cur)}
               className="text-dim hover:text-orange-400 transition-colors max-md:hidden" title="Meno così — passa al brano dopo">
               <ThumbsDown size={14} />
             </button>

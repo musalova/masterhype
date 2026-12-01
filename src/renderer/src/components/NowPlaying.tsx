@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { X, Disc3, VideoOff, Radio, Trash2, Shuffle, Repeat, Repeat1, Moon, Maximize2, Minimize2, PictureInPicture2, Clapperboard, PanelRightOpen, Volume2, VolumeX, Play, Pause, SkipBack, SkipForward, Loader2 } from 'lucide-react';
+import { AnimatePresence, motion, Reorder, useDragControls } from 'framer-motion';
+import { X, Disc3, VideoOff, Radio, Trash2, Shuffle, Repeat, Repeat1, Moon, Maximize2, Minimize2, PictureInPicture2, Clapperboard, PanelRightOpen, Volume2, VolumeX, Play, Pause, SkipBack, SkipForward, Loader2, Heart, ThumbsDown, GripVertical } from 'lucide-react';
 import { usePersistedState, useDeviceState } from '../persist';
 import { MUTED_KEY } from '../storePersist';
 import { api } from '../api';
@@ -22,8 +22,44 @@ export function prefetchLyrics(t: TrackRef): void {
     .catch(() => {});
 }
 
+// Riga trascinabile della coda (stesso pattern del CD Builder: il drag parte
+// solo dal grip, il resto della riga resta cliccabile e lo scroll non confligge)
+function QueueRow({ t, i: _i, active, playing, onPlay, onRemove, onDragStart, rowRef }: {
+  t: TrackRef & { local?: boolean }; i: number; active: boolean; playing: boolean;
+  onPlay: () => void; onRemove: () => void; onDragStart: () => void;
+  rowRef?: React.Ref<HTMLLIElement>;
+}) {
+  const controls = useDragControls();
+  return (
+    <Reorder.Item value={t} dragListener={false} dragControls={controls} onDragStart={onDragStart}
+      ref={rowRef}
+      onClick={onPlay}
+      className={`group flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-panel2/70 ${active ? 'bg-accent/10' : ''}`}>
+      <button onPointerDown={(e) => { e.stopPropagation(); controls.start(e); }} onClick={(e) => e.stopPropagation()}
+        aria-label={`Trascina ${t.title}`} title="Trascina per riordinare"
+        className="opacity-0 group-hover:opacity-100 max-md:opacity-100 text-dim hover:text-txt cursor-grab active:cursor-grabbing touch-none shrink-0 -ml-1">
+        <GripVertical size={13} />
+      </button>
+      <div className="w-9 h-9 rounded bg-panel2 overflow-hidden shrink-0">
+        <CoverImg src={t.thumbnail} trackId={t.id} videoId={t.videoId} className="w-full h-full object-cover" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className={`text-xs font-medium truncate ${active ? 'text-accent' : ''}`}>{t.title}</div>
+        <div className="text-[10px] text-dim truncate">{t.artist}</div>
+      </div>
+      {active && playing && <div className="eq"><i /><i /><i /></div>}
+      <button onClick={(e) => { e.stopPropagation(); onRemove(); }}
+        title="Rimuovi dalla coda"
+        className="opacity-0 group-hover:opacity-100 max-md:opacity-100 text-dim hover:text-red-400 transition-opacity shrink-0">
+        <Trash2 size={13} />
+      </button>
+    </Reorder.Item>
+  );
+}
+
 // Coda unificata nella vista brano: stessa lista del pannello "In coda" del player,
-// con auto-scroll sul brano corrente e salto diretto al click.
+// con auto-scroll sul brano corrente, salto diretto al click e riordino drag&drop
+// (prima il riordino era solo desktop nel QueuePanel — su mobile impossibile).
 function QueueList() {
   const queue = useApp((s) => s.player.queue);
   const queueIndex = useApp((s) => s.player.queueIndex);
@@ -31,31 +67,32 @@ function QueueList() {
   const radio = useApp((s) => s.player.radio);
   const playAt = useApp((s) => s.playAt);
   const removeFromQueue = useApp((s) => s.removeFromQueue);
-  const curRef = useRef<HTMLDivElement | null>(null);
+  const moveQueue = useApp((s) => s.moveQueue);
+  const curRef = useRef<HTMLLIElement | null>(null);
+  // Brano trascinato per identità, non per indice (stesso fix del QueuePanel)
+  const dragItem = useRef<(TrackRef & { local?: boolean }) | null>(null);
   useEffect(() => { curRef.current?.scrollIntoView({ block: 'center' }); }, [queueIndex]);
 
   return (
     <div className="flex-1 overflow-y-auto px-3 pb-6">
       {queue.length === 0 && <div className="text-xs text-dim py-6 text-center">Coda vuota.</div>}
-      {queue.map((t, i) => (
-        <div key={`${t.videoId}-${i}`} ref={i === queueIndex ? curRef : undefined}
-          onClick={() => playAt(i)}
-          className={`group flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-panel2/70 ${i === queueIndex ? 'bg-accent/10' : ''}`}>
-          <div className="w-9 h-9 rounded bg-panel2 overflow-hidden shrink-0">
-            <CoverImg src={t.thumbnail} trackId={t.id} videoId={t.videoId} className="w-full h-full object-cover" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className={`text-xs font-medium truncate ${i === queueIndex ? 'text-accent' : ''}`}>{t.title}</div>
-            <div className="text-[10px] text-dim truncate">{t.artist}</div>
-          </div>
-          {i === queueIndex && playing && <div className="eq"><i /><i /><i /></div>}
-          <button onClick={(e) => { e.stopPropagation(); removeFromQueue(i); }}
-            title="Rimuovi dalla coda"
-            className="opacity-0 group-hover:opacity-100 max-md:opacity-100 text-dim hover:text-red-400 transition-opacity shrink-0">
-            <Trash2 size={13} />
-          </button>
-        </div>
-      ))}
+      <Reorder.Group axis="y" values={queue}
+        onReorder={(ord: (TrackRef & { local?: boolean })[]) => {
+          const item = dragItem.current;
+          if (!item) return;
+          const to = ord.indexOf(item);
+          const from = queue.indexOf(item);
+          if (to >= 0 && from >= 0 && from !== to) moveQueue(from, to);
+        }}
+        className="list-none">
+        {queue.map((t, i) => (
+          <QueueRow key={`${t.videoId}-${i}`} t={t} i={i}
+            active={i === queueIndex} playing={playing}
+            rowRef={i === queueIndex ? curRef : undefined}
+            onPlay={() => playAt(i)} onRemove={() => removeFromQueue(i)}
+            onDragStart={() => { dragItem.current = t; }} />
+        ))}
+      </Reorder.Group>
       {radio && queue.length > 0 && (
         <div className="flex items-center gap-2 px-2 py-3 text-[11px] text-accent/80">
           <Radio size={12} /> Radio infinita: a fine coda continua con brani simili
@@ -194,6 +231,15 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const npNext = useApp((s) => s.next);
   const npRecordRemote = useApp((s) => s.recordRemote);
   const buffering = useApp((s) => s.buffering);
+  // Like/dislike del brano in riproduzione: la vista copre la PlayerBar, senza
+  // questi il cuore e il "meno così" erano irraggiungibili (su mobile del tutto
+  // assenti per il dislike — il pollice in giù della barra è max-md:hidden)
+  const toggleLike = useApp((s) => s.toggleLike);
+  const dislike = useApp((s) => s.dislike);
+  const npLiked = useApp((s) => {
+    const inLib = s.library.find((t) => t.videoId === cur.videoId);
+    return inLib ? inLib.liked : !!s.remoteLiked[cur.videoId];
+  });
 
   const hasVid = VID_RE.test(cur.videoId);
   const isLocal = !!(cur as LibraryTrack).filePath;
@@ -450,6 +496,11 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
             <span className="w-9">{fmtT(dur)}</span>
           </div>
           <div className="mt-2 flex items-center justify-center gap-8">
+            <button onClick={() => toggleLike(cur)} aria-label={npLiked ? 'Togli dai preferiti' : 'Mi piace'}
+              title={npLiked ? 'Togli dai preferiti' : 'Mi piace'}
+              className={`p-2 transition-colors ${npLiked ? 'text-accent' : 'text-white/60 hover:text-accent'}`}>
+              <Heart size={19} fill={npLiked ? 'currentColor' : 'none'} />
+            </button>
             <button onClick={npPrev} aria-label="Brano precedente" title="Brano precedente"
               className="p-2 text-white/75 hover:text-white transition-colors">
               <SkipBack size={21} />
@@ -463,6 +514,11 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
               aria-label="Brano successivo" title="Brano successivo"
               className="p-2 text-white/75 hover:text-white transition-colors">
               <SkipForward size={21} />
+            </button>
+            <button onClick={() => dislike(cur)} aria-label="Meno così — passa al brano dopo"
+              title="Meno così — passa al brano dopo"
+              className="p-2 text-white/60 hover:text-orange-400 transition-colors">
+              <ThumbsDown size={18} />
             </button>
           </div>
         </div>
