@@ -1,4 +1,8 @@
 {
+  "0.5.23": [
+    "Nuovo logo: un vinile con la scritta al neon nei colori dell'app, luminoso e leggibile anche in piccolo",
+    "Lo vedi dappertutto: barra laterale, avvio dell'app, icona sul telefono e sul PC"
+  ],
   "0.5.22": [
     "Il pollice in giù non salta più due brani per errore: passa solo al brano dopo",
     "Riordinare la coda trascinando funziona anche per spostamenti lunghi: i brani non tornano più indietro",

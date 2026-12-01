@@ -8,8 +8,11 @@ const image = (path: string) => sharp(readFileSync(file(path))).metadata();
 describe('MasterHype brand assets', () => {
   it.each([192, 512])('ships the %ipx app icon rendered from the vector master', async (size) => {
     const actual = readFileSync(file(`src/renderer/public/icon-${size}.png`));
+    // Stesso crop TILE della pipeline (fonte unica scripts/icon-crop.json):
+    // il test verifica che gli asset committati siano il render del master attuale.
+    const tile = JSON.parse(readFileSync(file('scripts/icon-crop.json'), 'utf8')).tile;
     const expected = await sharp(readFileSync(file('logo/masterhype.svg')))
-      .extract({ left: 266, top: 220, width: 1560, height: 1560 })
+      .extract(tile)
       .resize(size, size, { kernel: 'lanczos3' }).png().toBuffer();
     expect(actual.equals(expected)).toBe(true);
   });

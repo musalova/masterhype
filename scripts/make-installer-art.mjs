@@ -6,14 +6,14 @@
 // Uso: node scripts/make-installer-art.mjs
 
 import sharp from 'sharp';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(root, 'logo', 'masterhype.svg');
-// Stesso crop di make-icon.mjs (centro ≈ (1046,1000), anello ≈ 82% del tile)
-const TILE = { left: 266, top: 220, width: 1560, height: 1560 };
+// Crop condiviso: fonte unica in scripts/icon-crop.json (vedi make-icon.mjs)
+const TILE = JSON.parse(readFileSync(join(root, 'scripts', 'icon-crop.json'), 'utf8')).tile;
 
 // BMP 24-bit non compresso (BITMAPFILEHEADER + BITMAPINFOHEADER, bottom-up BGR)
 function rgbaToBmp24(rgba, w, h) {

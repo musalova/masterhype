@@ -51,7 +51,7 @@
   questo script li forza con `MH_LIVE=1`. Flaky/rate-limitabili per natura: mai
   in CI. `node scripts/test-live.mjs <file>` per un solo file.
 - `node scripts/make-icon.mjs` — rigenera TUTTE le icone dal logo sorgente `logo/masterhype.svg`
-  (crop fisso: centro ~1046,1000 lato 1560): `build/icon.ico` multi-size (≤32px crop stretto
+  (vinile neon: TILE 84,84 lato 1880; ≤32px TIGHT 345,357 lato 1330): `build/icon.ico` multi-size (≤32px crop stretto
   sulle lettere), `resources/icon.png`, `public/icon-192/512.png` (+ copia in assets APK),
   mipmap Android square/round/`ic_launcher_foreground` (disco sfumato 72%, safe zone 66%),
   splash Android `drawable-*/splash.png` (disco su #0c0a10). `Logo.tsx` e la splash di
@@ -1020,7 +1020,7 @@
 
 ## Sistema visivo e verifica grafica
 
-- La sorgente del logo ora è `logo/masterhype.svg` (monogramma vettoriale, nessuna scacchiera incorporata), non i JPEG storici. `make-icon.mjs` e `make-installer-art.mjs` usano entrambi questa sorgente; i componenti continuano a consumare PNG relativi. Sfondo nativo/launcher/splash: `#090e10`.
+- La sorgente del logo è `logo/masterhype.svg`: **vinile neon** — disco con solchi realistici e sheen anisotropo, monogramma MH a tubo neon (glow a 3 strati: bloom largo + alone stretto + nucleo filamento) nel gradiente sunset teal→arancio, orbe ambientali negli angoli che riprendono il bgfx dell'app. Il design è circolare di proposito: launcher round/adaptive, splash e `Logo.tsx` (border-radius 50%) mostrano il disco com'è. `make-icon.mjs` e `make-installer-art.mjs` usano questa sorgente (crop TILE 84,84 lato 1880; TIGHT 345,357 lato 1330 per icone ≤32px); i componenti consumano PNG relativi. Sfondo nativo/launcher/splash: `#090e10`. Attenzione: il master usa filtri feGaussianBlur — la rasterizzazione sharp è più lenta (~30s per tutti gli asset), è normale.
 - I sei temi classici sono definiti in `src/renderer/src/index.css` (`sunset`, `ocean`, `lime`, `violet`, `gold`, `mono`) e cambiano `--color-accent`/`--color-accent2`. `appearance.ts` contiene ID/nomi e i due colori dei selettori; valori persistiti sconosciuti tornano a `sunset`. I pulsanti su accent chiaro possono usare `--color-ink` quando il bianco non basta.
 - `tests/appearance.test.ts`: coerenza swatch↔CSS, fallback, persistenza/live. `node scripts/audit-appearance.mjs` dopo `npm run build`: Electron con profilo temporaneo isolato, server/autostart/update disattivati; verifica sei temi, reload, navigazione a 320/390/768/1365px, movimento ridotto e player; screenshot in `release/visual-audit/` (override con `MH_AUDIT_OUT`). Non usa i dati dell’app installata.
 - `node scripts/audit-loading.mjs` dopo `npm run build`: audit CDP isolato degli stati di attesa — boot rallentato oltre 900ms, stage dello splash, skeleton libreria/ricerca/stazione, annullamento/ricerca cancellata, errore chunk con recupero. Screenshot in `release/visual-audit/` (override con `MH_AUDIT_OUT`).
