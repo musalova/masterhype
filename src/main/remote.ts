@@ -4,7 +4,8 @@ import { existsSync, statSync, createReadStream, createWriteStream, mkdirSync, r
 import { join, extname, normalize, dirname } from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { app, powerSaveBlocker } from 'electron';
-import { handlers } from './handlers';
+import { handlers, notifyChannel } from './handlers';
+import { importPhoneCopy } from './services/downloader';
 import { getSettings } from './settings';
 import { getTrack } from './services/library';
 import { listUsers, userExists } from './services/users';
@@ -338,7 +339,10 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, auth: Auth):
     const port = getSettings().remotePort ?? 48484;
     // updateFeed: il telefono lo memorizza e, lontano dal PC (o in modalità
     // senza PC), continua a ricevere gli aggiornamenti dal feed pubblico.
-    json(res, 200, { name: 'MasterHype', version: appVersion(), host: 'pc', alts: altAddresses(port), updateFeed: feedUrl() || undefined });
+    // caps: capacità opzionali del server che il telefono deve conoscere
+    // PRIMA di usarle (un PC pre-update ignorerebbe ?vid in /api/upload
+    // importando la copia come 'local:' anonimo → doppione in libreria).
+    json(res, 200, { name: 'MasterHype', version: appVersion(), host: 'pc', alts: altAddresses(port), updateFeed: feedUrl() || undefined, caps: ['phoneCopyUpload'] });
     return;
   }
 
@@ -405,6 +409,23 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, auth: Auth):
       mkdirSync(dir, { recursive: true });
       const ok = await readBodyToFile(req, tmp, 400_000_000);
       if (!ok) { try { unlinkSync(tmp); } catch { /* */ } json(res, 413, { e: 'upload interrotto o troppo grande' }); return; }
+      // ?vid = copia di un download nato sul telefono: entra in libreria col
+      // videoId YouTube reale (dedup, stream fallback, masterizzabile come
+      // qualunque download del PC) e SENZA un secondo evento 'download' —
+      // il segnale di gusto lo ha già mandato il telefono al momento del tap.
+      const vid = url.searchParams.get('vid');
+      if (vid) {
+        const dur = Number(url.searchParams.get('dur') ?? 0) || undefined;
+        const r = await importPhoneCopy(tmp, {
+          videoId: vid,
+          title: url.searchParams.get('t') ?? undefined,
+          artist: url.searchParams.get('a') ?? undefined,
+          durationS: dur,
+        });
+        if (r?.created) notifyChannel(IPC.libraryChanged, null);
+        json(res, 200, { r });
+        return;
+      }
       const n = await (handlers[IPC.libraryImport] as (u: number, p: string[]) => Promise<number>)(u, [tmp]);
       json(res, 200, { r: n });
     } catch (e) {

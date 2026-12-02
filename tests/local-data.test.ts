@@ -115,26 +115,52 @@ describe('seed di onboarding e negativi del PC', () => {
   it('tasteSeed in coda pesa SEED_WEIGHT (6) per ogni artista scelto', () => {
     setQueue([op('tasteSeed', [['Vasco Rossi', 'Pinguini Tattici Nucleari']])]);
     const t = localTaste('artist');
-    expect(t.find((x) => x.value === 'vasco rossi')!.weight).toBe(6);
-    expect(t.find((x) => x.value === 'pinguini tattici nucleari')!.weight).toBe(6);
+    expect(t.find((x) => x.value === 'vasco rossi')!.weight).toBeCloseTo(6, 3);
+    expect(t.find((x) => x.value === 'pinguini tattici nucleari')!.weight).toBeCloseTo(6, 3);
   });
   it('un seed prima di un tasteReset accodato non conta', () => {
     setQueue([op('tasteSeed', [['Vasco']], 1), op('tasteReset', [], 5)]);
     expect(localTaste('artist')).toEqual([]);
   });
-  it('localSkipKeys unisce cache del PC e skip/unlike accodati', () => {
+  it('localSkipKeys unisce cache del PC e skip accodati (parità negativeTracks)', () => {
+    // Parità col server: serve skips >= 2 E skips > plays — UN solo skip è
+    // rumore, non un pattern. Gli unlike non entrano nel filtro per-brano
+    // (agiscono via peso artista, come sul PC).
     data.set('mh-neg-cache:u1', JSON.stringify({ at: 1, keys: [trackBaseKey('Vasco', 'Albachiara')] }));
-    data.set('mh-pending-events:u1', JSON.stringify([{ artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 2 }]));
-    data.set('mh-pending-likes:u1', JSON.stringify([{ videoId: 'x', liked: false, t: { artist: 'Pooh', title: 'Pensiero' }, ts: 3 }]));
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 2 },
+      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 3 },
+    ]));
+    data.set('mh-pending-likes:u1', JSON.stringify([{ videoId: 'x', liked: false, t: { artist: 'Pooh', title: 'Pensiero' }, ts: 4 }]));
     const k = localSkipKeys();
     expect(k.has(trackBaseKey('vasco', 'albachiara'))).toBe(true);
     expect(k.has(trackBaseKey('nek', 'laura non c\'è'))).toBe(true);
-    expect(k.has(trackBaseKey('pooh', 'pensiero'))).toBe(true);
-    expect(k.size).toBe(3);
+    expect(k.has(trackBaseKey('pooh', 'pensiero'))).toBe(false); // unlike: non è uno skip
+    expect(k.size).toBe(2);
+  });
+  it('un solo skip non basta; la coppia play+skip si annulla', () => {
+    // Il renderer registra SEMPRE il play all'avvio: la coppia play+skip si
+    // annulla (il play esce dal conteggio) → 1 skip netto sotto soglia.
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'A', title: 'T', type: 'play', ts: 1000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: 1020 },
+    ]));
+    expect(localSkipKeys().size).toBe(0);
+    // Due skip reali (ciascuno col suo play annullato) → il brano è negativo.
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'A', title: 'T', type: 'play', ts: 1000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: 1020 },
+      { artist: 'A', title: 'T', type: 'play', ts: 5000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: 5020 },
+    ]));
+    expect(localSkipKeys().has(trackBaseKey('a', 't'))).toBe(true);
   });
   it('neg-cache assente o corrotta → solo i segnali accodati', () => {
     data.set('mh-neg-cache:u1', '{corrotto');
-    data.set('mh-pending-events:u1', JSON.stringify([{ artist: 'A', title: 'T', type: 'hide', ts: 1 }]));
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'A', title: 'T', type: 'hide', ts: 1 },
+      { artist: 'A', title: 'T', type: 'hide', ts: 2 },
+    ]));
     expect([...localSkipKeys()]).toEqual([trackBaseKey('a', 't')]);
   });
 });

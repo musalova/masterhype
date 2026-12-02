@@ -37,7 +37,7 @@ const gainOf = (lufs: number) => Math.min(2.5, Math.max(0.15, Math.pow(10, (TARG
 
 
 export default function PlayerBar() {
-  const { player, toggle, next, prev, setVolume, addToCd, downloadToCd, library, toggleShuffle, cycleRepeat, toggleRadio, toggleCrossfade, toggleLike, remoteLiked, recordRemote, dislike } = useApp();
+  const { player, toggle, next, prev, setVolume, addToCd, downloadToCd, library, toggleShuffle, cycleRepeat, toggleRadio, toggleCrossfade, toggleLike, remoteLiked, dislike } = useApp();
   // Doppio <audio>: l'elemento attivo suona, l'altro pre-carica il brano dopo per il crossfade
   const elsRef = useRef<(HTMLAudioElement | null)[]>([null, null]);
   const actRef = useRef(0);
@@ -90,9 +90,25 @@ export default function PlayerBar() {
   // Ascolto reale del brano corrente: secondi effettivamente suonati (non la
   // posizione: un seek in avanti non conta). Inviato al motore gusti al cambio brano.
   const listen = useRef<{ vid: string; t: (TrackRef & { local?: boolean }) | null; played: number; last: number; dur: number }>({ vid: '', t: null, played: 0, last: 0, dur: 0 });
-  const flushListen = () => {
+  // Skip causato da errore dello stream (cascata errOrSkip): NON è un giudizio
+  // dell'utente sul brano — il flush lo legge una volta e lo consuma.
+  const autoSkip = useRef(false);
+  const flushListen = (cause?: 'unload') => {
     const l = listen.current;
     if (l.t && l.played >= 30) useApp.getState().recordListen(l.t, l.played, l.dur || l.t.durationS);
+    // Skip = abbandono volontario prima della metà del brano, rilevato qui al
+    // cambio traccia: copre TUTTI i percorsi utente (bottone, media key,
+    // tastiera, Android Auto, tap su altro brano) — prima solo il bottone
+    // entro 30s lo registrava, e saltare a metà brano lasciava il play (+1)
+    // non compensato: abbandonare un brano lo PREMIAVA nei gusti.
+    // Esclusi: fine naturale/crossfade (ratio alta), chiusura app (non è un
+    // giudizio), cascate di errore stream (autoSkip).
+    if (l.t && cause !== 'unload') {
+      const dur = l.dur || l.t.durationS || 0;
+      const abandoned = !autoSkip.current && (dur > 0 ? l.played < dur * 0.5 : l.played < 30);
+      if (abandoned) useApp.getState().recordRemote(l.t, 'skip');
+    }
+    autoSkip.current = false;
     l.played = 0; l.last = 0;
   };
   // Muto del DISPOSITIVO (mai sincronizzato): prima era 'mh-pref-muted' e un
@@ -226,7 +242,11 @@ export default function PlayerBar() {
     if (listen.current.vid && listen.current.vid !== cur?.videoId) flushListen();
     listen.current = { vid: cur?.videoId ?? '', t: cur ?? null, played: 0, last: 0, dur: 0 };
   }, [cur?.videoId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { window.addEventListener('beforeunload', flushListen); return () => window.removeEventListener('beforeunload', flushListen); }, []);
+  useEffect(() => {
+    const onUnload = () => flushListen('unload'); // chiudere l'app non è uno skip
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, []);
 
   useEffect(() => {
     const a = el();
@@ -641,7 +661,7 @@ export default function PlayerBar() {
       // lo skip sul brano fallito, marca il load per il retry al Play.
       setTimeout(() => {
         const s2 = useApp.getState();
-        if (s2.player.playing && s2.player.current?.videoId === vid) { s2.next(); return; }
+        if (s2.player.playing && s2.player.current?.videoId === vid) { autoSkip.current = true; s2.next(); return; }
         if (!s2.player.playing && vid && s2.player.current?.videoId === vid) loadFailedVid.current = vid;
       }, 800);
     } else {
@@ -696,11 +716,10 @@ export default function PlayerBar() {
   const inLib = cur && library.find((t) => t.videoId === cur.videoId);
   const curLiked = cur ? (inLib ? inLib.liked : !!remoteLiked[cur.videoId]) : false;
 
-  // Skip manuale prima dei 30s = segnale negativo sui gusti (locale e remoto).
-  // 30s è la stessa soglia di recordListen: senza coincidere, chi saltava a
-  // 26-29s non produceva NÉ skip NÉ completamento — un buco nei segnali.
+  // Lo skip come segnale negativo lo registra flushListen al cambio brano
+  // (copertura di tutti i percorsi utente, non solo questo bottone) — qui
+  // resta solo la navigazione, niente doppia registrazione.
   const skipNext = () => {
-    if (time < 30 && cur) recordRemote(cur, 'skip');
     next();
   };
 

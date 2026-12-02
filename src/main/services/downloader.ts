@@ -410,6 +410,48 @@ async function probeAudio(p: string): Promise<{ durationS?: number; title?: stri
   }
 }
 
+// Copia di un download nato sul TELEFONO che risale al PC (POST /api/upload
+// con ?vid=): il file entra in libreria con la stessa pipeline dell'import
+// (copia + ffprobe) ma poi l'identità viene riscritta sul videoId YouTube
+// REALE — non un 'local:' anonimo. È il ponte che rende masterizzabile la
+// musica raccolta dal telefono: dedup per videoId, stream fallback, overlay
+// della riga phoneOnly e like remoti si allineano da soli.
+// Nessun evento 'download': il segnale di gusto lo ha già prodotto il
+// telefono quando l'utente ha scaricato — questo è un passaggio meccanico.
+export async function importPhoneCopy(
+  srcPath: string,
+  meta: { videoId: string; title?: string; artist?: string; durationS?: number },
+): Promise<{ id: number; created: boolean } | null> {
+  if (!meta.videoId) return null;
+  // Già in libreria col vero videoId (scaricato sul PC nel frattempo, o
+  // upload ripetuto): la copia è ridondante — si risponde l'id esistente.
+  const existing = findByVideoId(meta.videoId);
+  if (existing && existsSync(existing.filePath)) return { id: existing.id, created: false };
+  const probe = await probeAudio(srcPath);
+  const t = importLocalFile(srcPath, getSettings().libraryDir, () => probe);
+  if (!t) return null;
+  // Importa prima come 'local:' poi riscrive: se la UNIQUE su video_id
+  // esplode (download PC concorrente sullo stesso video) la copia nuova è un
+  // doppione — via la riga e il file appena creati, resta l'originale.
+  try {
+    getDb().prepare('UPDATE tracks SET video_id=?, title=?, artist=?, duration_s=COALESCE(?, duration_s) WHERE id=?')
+      .run(meta.videoId, meta.title || t.title, meta.artist || t.artist, meta.durationS ?? null, t.id);
+  } catch {
+    try { getDb().prepare('DELETE FROM tracks WHERE id=?').run(t.id); } catch { /* */ }
+    try { if (t.filePath !== srcPath) unlinkSync(t.filePath); } catch { /* */ }
+    const real = findByVideoId(meta.videoId);
+    return real ? { id: real.id, created: false } : null;
+  }
+  // I like remoti sul videoId diventano like locali — la riscrittura dell'id
+  // è avvenuta DOPO addTrack, quindi la conversione va rifatta qui a mano.
+  const db = getDb();
+  const likers = db.prepare('SELECT user_id FROM remote_likes WHERE video_id=?').all(meta.videoId) as { user_id: number }[];
+  for (const l of likers)
+    db.prepare('INSERT OR IGNORE INTO track_likes (track_id,user_id,ts) VALUES (?,?,?)').run(t.id, l.user_id, Date.now());
+  if (likers.length) db.prepare('DELETE FROM remote_likes WHERE video_id=?').run(meta.videoId);
+  return { id: t.id, created: true };
+}
+
 // Async + 3 probe in parallelo: non blocca il main process su drop di molti file
 export async function importFiles(paths: string[], u = 1): Promise<number> {
   let n = 0;

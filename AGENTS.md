@@ -79,11 +79,31 @@
 - `src/shared/types.ts` — tipi + canali IPC (fonte di verità dei contratti)
 - `src/shared/taste.ts` — UNICA fonte per normalizzatori (`normText`/`normTag`),
   chiavi brano (`trackKey` esatta / `trackBaseKey` fuzzy), `baseTitleOf`, pesi
-  segnali (`signalWeight`) e classificazione ascolti (`listenClass`/
-  `listenTasteWeight`). Importato da main (engine/library/recommend/telemetry)
-  E renderer (localData/offlineRec/store) + ytparse: la parità PC↔telefono è
-  strutturale. MAI ricopiare una regex di normalizzazione altrove — i test
-  golden in `tests/taste-parity.test.ts` bloccano derive su entrambi i lati.
+  segnali (`signalWeight`), classificazione ascolti (`listenClass`/
+  `listenTasteWeight`), decadimento (`decayedWeight`, half-life 45gg pos/90gg
+  neg), replay dei segnali (`foldTasteSignals` = semantica esatta di bumpTaste:
+  decade-poi-somma, ri-ancora), tabella affinità brano (`AFFINITY_WEIGHT`/
+  `affinityOf`, half-life 40gg) e annullamento play→skip (`annulPlaysForSkips`,
+  finestra `SKIP_ANNUL_WINDOW_MS`). Importato da main (engine/library/recommend/
+  telemetry) E renderer (localData/offlineRec/store) + ytparse: la parità
+  PC↔telefono è strutturale. MAI ricopiare una regex di normalizzazione o una
+  costante di peso/decadimento altrove — i test golden in
+  `tests/taste-parity.test.ts` + `tests/taste-fold.test.ts` bloccano derive su
+  entrambi i lati.
+  **Invariante skip→play (NON regredire)**: il renderer registra SEMPRE il
+  play all'avvio e lo skip se <30s — senza annullamento il saldo netto di uno
+  skip era ZERO e `negativeTracks` (skips>plays) non scattava MAI. Il PC
+  cancella il play accoppiato dentro recordEvent (stessa transazione,
+  compensando il peso già applicato a artista/tag/genere e il play_count); il
+  telefono applica `annulPlaysForSkips` al log pendente prima di gusti,
+  conteggi negativi e co-ascolti. Uno skip manuale vale −1 NETTO.
+  **Invariante timestamp (NON regredire)**: gli eventi/listen/like accodati
+  offline portano il `ts` del gesto e il drain lo CONSERVA fino a
+  recordEvent/recordListen/likeRemote — prima veniva strippato e tutto si
+  ancorava all'ora del drain: contesto orario falsato, co-occorrenze
+  avvelenate (tutto nello stesso minuto = stessa sessione), decadimento
+  ripartito dal drain. Il `ts` controlla: ora/giorno per i contextBoosts,
+  finestra 30min dei co-ascolti, ancora del decadimento, ordering.
   `localData.trackBaseKey`/`engine.normArtist`/`ytparse.normTxt` sono alias di
   compatibilità verso il condiviso.
   `cleanTitle(title, artist)` è l'UNICO punto di pulizia titoli da upload YT
@@ -108,8 +128,12 @@
   `sources.ts` (Deezer/Last.fm/Spotify), `recommend.ts` (scoring+assistente), `trends.ts`, `burner.ts`.
   **Invariante `taste_profile`**: `weight` è il peso "a `updated_at`" — OGNI
   scrittura (bumpTaste, importBackup) decade prima il peso memorizzato fino a
-  ora via `decayedWeight` (library.ts, UNICA formula: half-life 45gg positivi /
-  90gg negativi) POI somma il delta e ri-ancora `updated_at`. Sommare il delta
+  ora via `decayedWeight` (shared/taste.ts, UNICA formula: half-life 45gg
+  positivi / 90gg negativi) POI somma il delta e ri-ancora `updated_at`. I
+  delta di segnali offline datati decadono fino al LORO ts, non al drain.
+  `negativeTracks` conta su TITOLO BASE (trackBaseKey) — gli skip di "Song" e
+  "Song (Live)" si sommano: una versione alternativa non azzera il contatore.
+  I play offline drenati incrementano `play_count` come quelli locali. Sommare il delta
   al grezzo e resettare il ts resuscita al 100% il peso storico non decaduto —
   bug risolto, NON reintrodurlo (regressione in tests/taste-decay.test.ts).
   Anche exportBackup scrive i pesi decaduti (vista tasteProfile) e l'import
@@ -475,8 +499,28 @@
   pendingSync invece di fallire; `settings.set` va in coda merged (toast onesto,
   mai finto successo). Il burn resta PC-only (hardware).
 - Suggerimenti autonomi (4G/PC spento): il profilo gusti è `tasteRowsOffline` =
-  cache PC `mh-taste-cache:u<id>:<kind>` + segnali locali (mergeTaste), fallback
-  `localTaste` standalone puro. Regole: autocomplete `yt.suggest` antepone
+  cache PC `mh-taste-cache:u<id>:<kind>` (envelope TIMESTAMPATA `{at, rows}`) +
+  segnali locali (mergeTaste), fallback `localTaste` standalone puro.
+  **Parità piena, non approssimazione** (tests/phone-taste-parity.test.ts):
+  mergeTaste replaya i segnali pendenti sopra lo snapshot con la stessa
+  semantica di bumpTaste (foldTasteSignals: decade dall'ancora poi somma) →
+  i gusti invecchiano e i blocchi si estinguono in ~90gg anche a PC spento
+  per mesi; `localSkipKeys` usa la REGOLA del PC (≥2 skip/hide netti > play,
+  conteggio su titolo base — un solo skip è rumore, gli unlike NON entrano:
+  pesano sull'artista); `localAffinity` ordina preferiti/top/mix per saldo
+  brano decaduto (cache PC `mh-aff-cache` dal canale `lib:affinity` + segnali
+  pendenti) — mai più playCount grezzo; `localContextBoosts` fonde la griglia
+  oraria storica del PC (`lib:ctxgrid` → `mh-ctx-cache`, grezza [artist,hour,
+  weekend,n] su 120gg: il filtro ±2h/feriale-festivo si applica alla LETTURA,
+  mai all'ora del download della cache) coi segnali pendenti; `localCooc`
+  fonde le coppie storiche (`lib:cooc` → `mh-cooc-cache`, chiavi norm come
+  artist_cooc) con quelle del log pendente a forza sommata — la storia
+  pre-offline non è più un residuo scoperto. Un tasteReset accodato ignora
+  entrambe le cache (ripartire da zero azzera anche le abitudini);
+  lo spillover generi (`spillGenres.ts`: tag ID3 libreria → iTunes →
+  MusicBrainz, cache per-artista) applica TAG_SPILL come la cascata Last.fm
+  del PC. I like su tracce LIBRERIA accodati offline contano nei gusti
+  (queueLibLike porta artista/titolo). Regole: autocomplete `yt.suggest` antepone
   `localSuggestArtists` (artisti del profilo che matchano il prefisso) ai
   suggerimenti YouTube — mai lista vuota, mai sconosciuti in testa;
   `offlineSuggest` (Home "Per te") è async: correlati upNext sui semi più amati
@@ -1098,3 +1142,79 @@
   exhaustive-deps warning con disable inline motivati.
 - **CI**: `permissions: contents: read`, `concurrency` cancel-in-progress,
   timeout 30min. Dependabot settimanale raggruppato (major a mano).
+
+## Passaggio segnali telefono-first (novembre 2026) — vincoli da non regredire
+
+Il telefono è il dispositivo di ascolto primario, il PC la stazione di
+masterizzazione: i due si incontrano raramente. Tutti i fix sotto servono a
+far sì che i segnali del telefono sopravvivano intatti a settimane di
+distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
+
+- **Timestamp end-to-end**: ogni play/skip/listen nasce con il suo `ts` vero
+  sul telefono e lo CONSERVA attraverso coda → drain → `/api/call` → handler →
+  `engine.recordListen`/`library.recordEvent`. Il server SANITIZZA il ts
+  (clamp [now−400gg, now]) ma non lo ignora mai: `enrichEvent` calcola
+  hour/dow/co-occorrenze dal ts dell'evento, non dal momento del drain.
+  Senza questo la raffica del drain falsava il contesto orario (tutto
+  all'ora della riconnessione) e creava co-occorrenze spurie tra sessioni
+  distanti. MAI reintrodurre destructuring che scarta `ts` nel drain.
+- **Annullamento play→skip** (`annulPlaysForSkips` in shared/taste.ts,
+  `annulPairedPlay` in library.ts, finestra `SKIP_ANNUL_WINDOW_MS = 300s`):
+  lo skip cancella il play più recente della stessa traccia nella finestra —
+  altrimenti il saldo +1/−1 è zero e lo skip non è un segnale. La finestra
+  copre gli skip a metà brano (fino a ~150s su canzoni di 3-5min); il
+  candidato è SEMPRE il play più recente, quindi play completati più vecchi
+  non vengono mai toccati.
+- **Skip rilevato nel flush centralizzato** (PlayerBar.flushListen): lo skip
+  si registra quando il brano viene abbandonato prima del 50% (ratio
+  played/dur, fallback played<30s se durata ignota) per TUTTI i percorsi —
+  bottone, tasti media, scorciatoie, autoplay — non solo il click sul bottone.
+  Le cascate di errore (`errOrSkip` per stream morti) NON sono skip: flag
+  `autoSkip` le esclude. Il buco 30s−25% (nessun segnale né skip né listen)
+  è chiuso per costruzione.
+- **Copie telefono → PC** (`src/renderer/src/phoneCopySync.ts` +
+  `importPhoneCopy` in downloader.ts): al resync e dopo ogni download sul
+  telefono, i blob IndexedDB dei brani phone-only (id<0, videoId noto, non
+  già sul PC) salgono via `/api/upload?vid=<videoId>` — dedup per videoId,
+  mai doppioni. Dopo l'upload `phoneMigrateId` mappa l'id sintetico negativo
+  sull'id reale di libreria: il brano diventa masterizzabile. Solo LAN
+  (mai via Tailscale/4G: la banda mobile costa e il CD è comunque a casa).
+  **Capability negotiation**: `/api/info` espone `caps.phoneCopyUpload`; il
+  telefono nuovo con PC pre-update NON carica (il vecchio server ignorerebbe
+  `?vid` e importerebbe copie anonime doppione). `learnCaps`/`serverHasCap`
+  in renderer/remote.ts.
+- **Evento 'download' anche per i download sul telefono** (store.downloadToPhone):
+  scaricare 200 brani sul telefono è il segnale positivo più forte che esista
+  (peso 2.5) — prima valeva zero nel profilo. La union dei tipi evento include
+  'download' in handlers/library/preload/pendingSync/store.recordRemote.
+- **Refresh cache gusti al resync** (App.tsx): dopo un drain che ha inviato
+  segnali, taste/affinity/negatives si rileggono dal PC — altrimenti la vista
+  gusti locale REGREDIVA allo snapshot pre-drain non appena le code si
+  svuotavano (mergeTaste = cache + pending).
+- **Cap code con eviction per valore** (pendingSync.capEvents): oltre CAP la
+  coda eventi butta prima i `play` (segnale più debole e ridondante), poi i
+  `partial`; like/skip/listen-complete/download sopravvivono il più a lungo
+  possibile. Mai più evaporazione FIFO indiscriminata dei segnali forti.
+- **ytCall ripiega sul diretto anche per errore APPLICATIVO del PC** (non solo
+  PC morto): PC vivo con internet morto/YouTube che blocca il suo IP non deve
+  più uccidere ricerca/upNext/charts/lyrics sul telefono con il suo 4G
+  funzionante — stessa policy che ytCallStream ha sempre avuto. La ricerca è
+  l'unica eccezione storicamente rimasta, ora allineata.
+- **Motore gusti offline in parità temporale e di genere** (localData.
+  foldTasteSignals + collectGenreSignals): i segnali locali si replayano con
+  la semantica ESATTA di bumpTaste — decadimento half-life 45/90gg ancorato
+  al ts reale del gesto, mai somma grezza. I generi crescono per SPILLOVER
+  (TAG_SPILL 0.35 del segnale artista → genere noto), non per conteggio del
+  catalogo. La conoscenza artista→genere (spillGenres) è la STESSA cache
+  `mh-itunes-genres` del gate: UNICA copia in memoria write-through con
+  merge-on-write — mai due mappe parallele (si cancellavano a vicenda).
+- **Assistente offline in parità strutturale** (offlineRec.offlineAssistant):
+  stesso parser del prompt del PC (shared/promptParse.ts — VIBE_TAGS inclusi,
+  fonte unica), seed in testa che bypassano il vibe, esclusioni a parole
+  intere, negativi/bloccati fuori, tilt vibe via generi locali, preferiti che
+  rispettano il vibe, miscelazione discoveryPct, cap 3/artista, dedupe
+  titolo-base, tetto minuti. La differenza residua dal PC è solo il pool di
+  partenza (YouTube diretto vs Deezer/Last.fm) — dichiarata in explanation.
+- **Stazione per-te offline**: tasteOrder (peso artista × boost contestuale
+  ×1+0.6·ctx, affinità brano decaduta) + interleaveExplore con co-ascolti
+  locali ogni ~4 posizioni — mai più shuffle cieco.

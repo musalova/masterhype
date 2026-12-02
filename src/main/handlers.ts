@@ -109,6 +109,11 @@ const prefsAll = (u: number) => {
 type NotifyFn = (channel: string, payload: unknown) => void;
 let notify: NotifyFn = () => {};
 export function setHandlersNotifier(fn: NotifyFn): void { notify = fn; }
+// Per chi sta fuori dagli handler ma deve emettere lo stesso broadcast
+// (es. l'endpoint /api/upload in remote.ts: una copia-phone importata deve
+// rinfrescare le librerie di TUTTI i device, desktop via webContents e
+// telefoni via SSE — esattamente come una mutazione da /api/call).
+export function notifyChannel(channel: string, payload: unknown): void { notify(channel, payload); }
 
 const prefsSet = (u: number, k: string, v: unknown) => {
   // Il filtro va QUI, non solo in /api/prefs: il canale condiviso /api/call
@@ -258,10 +263,19 @@ export const handlers: Record<string, Handler> = {
   [IPC.libraryRemove]: (_u: number, id: number) => { library.removeTrack(id); notify(IPC.libraryChanged, null); },
   [IPC.libraryRestore]: (_u: number, id: number) => { library.restoreTrack(id); notify(IPC.libraryChanged, null); },
   [IPC.libraryStats]: (u: number) => library.stats(u),
-  [IPC.libraryLike]: (u: number, id: number, liked: boolean) => { library.setLiked(id, liked, u); notify(IPC.libraryChanged, null); },
+  [IPC.libraryLike]: (u: number, id: number, liked: boolean, ts?: number) => { library.setLiked(id, liked, u, ts); notify(IPC.libraryChanged, null); },
   [IPC.libraryPlay]: (u: number, id: number) => library.markPlayed(id, u),
   [IPC.librarySkip]: (u: number, id: number) => library.markSkipped(id, u),
   [IPC.libraryNegative]: (u: number) => library.negativeTracks(u),
+  // Affinità per brano: top saldi decaduti, per l'ordinamento offline del telefono
+  [IPC.libraryAffinity]: (u: number) => [...engine.trackAffinity(u).entries()]
+    .filter(([, v]) => Math.abs(v) > 0.05)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, 600),
+  // Storia co-ascolti + griglia contesto orario: parità della "stazione per
+  // te" offline — il telefono espande e boosta con la storia reale del PC.
+  [IPC.libraryCooc]: (u: number) => engine.exportCooc(u),
+  [IPC.libraryContextGrid]: (u: number) => engine.exportContextGrid(u),
   // Desktop: i path arrivano dal drag&drop. Remoto: niente file system → 0.
   // (PRIMA: tornava sempre 0 anche su desktop → import drag&drop rotto)
   [IPC.libraryImport]: (u: number, paths?: string[]) =>
@@ -280,9 +294,9 @@ export const handlers: Record<string, Handler> = {
       return `data:${mime};base64,${readFileSync(fp).toString('base64')}`;
     } catch { return null; }
   },
-  [IPC.libraryLikeRemote]: (u: number, t: TrackRef, liked: boolean) => { library.likeRemote(t, liked, u); notify(IPC.libraryChanged, null); },
+  [IPC.libraryLikeRemote]: (u: number, t: TrackRef, liked: boolean, ts?: number) => { library.likeRemote(t, liked, u, ts); notify(IPC.libraryChanged, null); },
   [IPC.libraryRemoteLikes]: (u: number) => library.remoteLikes(u),
-  [IPC.libraryRemoteEvent]: (u: number, e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' }) =>
+  [IPC.libraryRemoteEvent]: (u: number, e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts?: number }) =>
     library.recordRemoteEvent(e, u),
 
   [IPC.playlistList]: (u: number) => library.listPlaylists(u),

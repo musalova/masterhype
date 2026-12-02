@@ -81,8 +81,9 @@ export default function Assistant() {
       setTracks(r.tracks);
       setAlts(r.alternates);
     } catch (e) {
-      // PC spento: versione degradata — ricerca diretta sul prompt/vibe,
-      // niente motore gusti. Il risultato è dichiarato nella spiegazione.
+      // PC spento: assistente locale — stessa struttura del motore PC
+      // (parser condiviso, seed/vibe/esclusioni/negativi) su fonti dirette,
+      // dichiarato nella spiegazione.
       if (isRemote() && !isOnline()) {
         try {
           const r = await offlineAssistant({

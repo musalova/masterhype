@@ -1,6 +1,10 @@
 import { getDb } from '../db';
 import type { LibraryTrack, Playlist, AppStats, RemoteLike, TrackRef } from '../../shared/types';
-import { signalWeight, TAG_SPILL, cleanTitle } from '../../shared/taste';
+import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey } from '../../shared/taste';
+
+// Re-export di compatibilità: la formula vive in shared/taste.ts (unica fonte
+// PC↔telefono) — backup.ts e gli altri consumatori main non cambiano import.
+export { decayedWeight };
 import { existsSync, copyFileSync, mkdirSync } from 'fs';
 import { basename, extname, join } from 'path';
 import { createHash } from 'crypto';
@@ -89,7 +93,7 @@ export function restoreTrack(id: number): void {
   getDb().prepare('UPDATE tracks SET deleted_at=NULL WHERE id=?').run(id);
 }
 
-export function setLiked(id: number, liked: boolean, u: number): void {
+export function setLiked(id: number, liked: boolean, u: number, ts?: number): void {
   const db = getDb();
   // L'evento (e il peso sui gusti) scatta solo sulla TRANSIZIONE di stato:
   // un unlike su traccia non amata o un like già presente non sono segnali —
@@ -98,7 +102,8 @@ export function setLiked(id: number, liked: boolean, u: number): void {
   if (liked) db.prepare('INSERT OR REPLACE INTO track_likes (track_id,user_id,ts) VALUES (?,?,?)').run(id, u, Date.now());
   else db.prepare('DELETE FROM track_likes WHERE track_id=? AND user_id=?').run(id, u);
   const t = getTrack(id, u);
-  if (t && had !== liked) recordEvent(id, t.artist, liked ? 'like' : 'unlike', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail }, u);
+  // ts = momento del toggle sul telefono (drain): il peso si ancora al gesto.
+  if (t && had !== liked) recordEvent(id, t.artist, liked ? 'like' : 'unlike', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, ts }, u);
 }
 
 // play_count resta globale (uso del file); l'evento di ascolto è per-utente
@@ -198,7 +203,7 @@ export function importLocalFile(
 
 // ---- Like "remoti": cuoricino su brani non scaricati (stile Spotify) ----
 
-export function likeRemote(t: { videoId: string; title: string; artist: string; thumbnail?: string; durationS?: number }, liked: boolean, u: number): void {
+export function likeRemote(t: { videoId: string; title: string; artist: string; thumbnail?: string; durationS?: number }, liked: boolean, u: number, ts?: number): void {
   const db = getDb();
   // Il like è sul BRANO: se è in libreria la verità è track_likes (un like
   // remoto accanto a una riga locale = stato doppio: cuore su entrambe le
@@ -207,7 +212,7 @@ export function likeRemote(t: { videoId: string; title: string; artist: string; 
     ? db.prepare('SELECT id FROM tracks WHERE video_id=? AND deleted_at IS NULL').get(t.videoId) as { id: number } | undefined
     : undefined;
   if (tr) {
-    setLiked(tr.id, liked, u);
+    setLiked(tr.id, liked, u, ts);
     db.prepare('DELETE FROM remote_likes WHERE video_id=? AND user_id=?').run(t.videoId, u);
     return;
   }
@@ -223,7 +228,7 @@ export function likeRemote(t: { videoId: string; title: string; artist: string; 
   // title+videoId sono OBBLIGATORI qui: track_id è NULL, quindi il backfill
   // del boot non ha nulla da cui recuperarli — un like remoto senza titolo
   // resta invisibile a trackAffinity per sempre.
-  if (had !== liked) recordEvent(null, t.artist, liked ? 'like' : 'unlike', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail }, u);
+  if (had !== liked) recordEvent(null, t.artist, liked ? 'like' : 'unlike', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, ts }, u);
 }
 
 export function remoteLikes(u: number): RemoteLike[] {
@@ -239,14 +244,86 @@ export function remoteLikes(u: number): RemoteLike[] {
 // 'hide' = dislike deliberato: pesa più di uno skip, meno di un unlike esplicito.
 export function recordRemoteEvent(e: {
   trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string;
-  type: 'play' | 'skip' | 'hide';
+  type: 'play' | 'skip' | 'hide' | 'download'; ts?: number;
 }, u: number): void {
-  recordEvent(e.trackId ?? null, e.artist, e.type, { title: e.title, videoId: e.videoId, thumbnail: e.thumbnail }, u);
+  // Un play drenato dal telefono per una traccia di libreria conta anche nel
+  // play_count del file (in live passa da markPlayed): senza, mesi di ascolti
+  // fuori casa non muovevano "Le tue più ascoltate". Il ramo live NON passa
+  // di qui → niente doppio conteggio.
+  if (e.type === 'play' && e.trackId != null && e.trackId > 0) {
+    try { getDb().prepare('UPDATE tracks SET play_count = play_count + 1 WHERE id=?').run(e.trackId); } catch { /* */ }
+  }
+  recordEvent(e.trackId ?? null, e.artist, e.type, { title: e.title, videoId: e.videoId, thumbnail: e.thumbnail, ts: e.ts }, u);
+}
+
+// ts dei segnali: gli eventi drenati dal telefono portano il timestamp
+// ORIGINALE — il decadimento si ancora al momento del gesto, il contesto
+// orario impara l'ora vera dell'ascolto e la finestra di co-occorrenza
+// raggruppa solo ciò che è stato suonato nella stessa mezz'ora REALE (prima
+// il drain riscriveva tutto a Date.now(): una sessione intera falsa per batch,
+// coppie co-oc inventate tra ascolti a giorni di distanza). Clamp: niente
+// futuro (clock skew del telefono) e non oltre 400 giorni fa.
+const saneTs = (ts: number | undefined): number => {
+  const now = Date.now();
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return now;
+  return Math.min(now, Math.max(now - 400 * 86_400_000, Math.round(ts)));
+};
+
+// Il segnale di un artista sul profilo: peso diretto + spillover al 35% sui
+// tag Last.fm e sul genere ID3 del file (stessa cascata in positivo e —
+// per la compensazione del play annullato — in negativo).
+function applyArtistSignal(artist: string, weight: number, trackId: number | null, u: number): void {
+  bumpTaste('artist', artist, weight, u);
+  // Deduzione dei generi: i tag Last.fm dell'artista seguono lo stesso segnale
+  // (like a Vasco → cresce "italian rock" → gli affini salgono nei suggerimenti).
+  const a = artist;
+  const d = weight * TAG_SPILL;
+  void import('./sources').then((s) => s.lastfmArtistTags(a))
+    .then((tags) => { for (const t of tags.slice(0, 3)) bumpTaste('tag', t, d, u); })
+    .catch(() => { /* tag opzionali */ });
+  // Senza Last.fm i tag restano vuoti: il genere ID3 del file è il fallback
+  if (trackId) {
+    const g = getDb().prepare('SELECT genre FROM tracks WHERE id=?').get(trackId) as { genre: string | null } | undefined;
+    if (g?.genre) bumpTaste('genre', g.genre, d, u);
+  }
+}
+
+// Uno skip/hide annulla il play che lo ha generato: il renderer registra
+// SEMPRE il play all'avvio del brano, quindi senza annullamento il saldo
+// play+skip era ZERO (lo skip non era un segnale ma il nulla) e
+// negativeTracks (skip > play) non poteva MAI scattare — ogni skip era
+// inseparabile dal suo play. Qui si cancella il play accoppiato (stesso
+// brano, entro SKIP_ANNUL_WINDOW_MS prima dello skip — stessa finestra del
+// telefono, shared/taste.annulPlaysForSkips) e si compensa il peso +1 già
+// applicato. Idempotente: un secondo skip non trova più il play → niente
+// doppia compensazione.
+function annulPairedPlay(
+  trackId: number | null, artist: string | null,
+  meta: { title?: string; videoId?: string } | undefined, ts: number, u: number,
+): void {
+  try {
+    const conds: string[] = [];
+    const args: (string | number)[] = [];
+    if (meta?.videoId) { conds.push('video_id = ?'); args.push(meta.videoId); }
+    if (trackId != null) { conds.push('track_id = ?'); args.push(trackId); }
+    if (!conds.length && artist && meta?.title) { conds.push('artist = ? AND title = ?'); args.push(artist, meta.title); }
+    if (!conds.length) return;
+    const row = getDb().prepare(
+      `SELECT id, track_id, artist FROM events WHERE user_id=? AND type='play'
+       AND ts BETWEEN ? AND ? AND (${conds.join(' OR ')})
+       ORDER BY ts DESC LIMIT 1`)
+      .get(u, ts - SKIP_ANNUL_WINDOW_MS, ts, ...args) as { id: number; track_id: number | null; artist: string | null } | undefined;
+    if (!row) return;
+    getDb().prepare('DELETE FROM events WHERE id=?').run(row.id);
+    // Compensa il +1 del play (e il suo spillover generi): il saldo netto
+    // della coppia resta il solo peso dello skip/hide, come da tabella.
+    if (row.artist) applyArtistSignal(row.artist, -signalWeight('play'), row.track_id, u);
+  } catch { /* l'annullamento è accessorio: mai rompere la registrazione */ }
 }
 
 export function recordEvent(
   trackId: number | null, artist: string | null, type: string,
-  meta?: { title?: string; videoId?: string; thumbnail?: string },
+  meta?: { title?: string; videoId?: string; thumbnail?: string; ts?: number },
   u = 1,
 ): void {
   // Cintura: title/video_id alimentano trackAffinity, negativeTracks e i
@@ -262,41 +339,26 @@ export function recordEvent(
       thumbnail: meta?.thumbnail,
     };
   }
+  const ts = saneTs(meta?.ts);
+  if (type === 'skip' || type === 'hide') annulPairedPlay(trackId, artist, meta, ts, u);
   const res = getDb().prepare('INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id) VALUES (?,?,?,?,?,?,?,?)')
-    .run(trackId, artist, type, meta?.title ?? null, meta?.videoId ?? null, meta?.thumbnail ?? null, Date.now(), u);
-  // Contesto (ora/giorno) + co-occorrenza artisti nella stessa sessione
+    .run(trackId, artist, type, meta?.title ?? null, meta?.videoId ?? null, meta?.thumbnail ?? null, ts, u);
+  // Contesto (ora/giorno) + co-occorrenza artisti nella stessa sessione —
+  // calcolati sul timestamp REALE dell'evento, non su quello del drain.
   void import('./engine').then((e) => e.enrichEvent(res.lastInsertRowid, type, artist, u)).catch(() => {});
   const weight = signalWeight(type);
-  if (artist && weight !== 0) {
-    bumpTaste('artist', artist, weight, u);
-    // Deduzione dei generi: i tag Last.fm dell'artista seguono lo stesso segnale
-    // (like a Vasco → cresce "italian rock" → gli affini salgono nei suggerimenti).
-    const a = artist;
-    const d = weight * TAG_SPILL;
-    void import('./sources').then((s) => s.lastfmArtistTags(a))
-      .then((tags) => { for (const t of tags.slice(0, 3)) bumpTaste('tag', t, d, u); })
-      .catch(() => { /* tag opzionali */ });
-    // Senza Last.fm i tag restano vuoti: il genere ID3 del file è il fallback
-    if (trackId) {
-      const g = getDb().prepare('SELECT genre FROM tracks WHERE id=?').get(trackId) as { genre: string | null } | undefined;
-      if (g?.genre) bumpTaste('genre', g.genre, d, u);
-    }
-  }
+  // Il delta decade dal momento del GESTO: un like drenato dopo un mese entra
+  // col valore che avrebbe oggi se fosse arrivato subito — non ringiovanito.
+  // Eventi live: ts=now → fattore 1, invariato.
+  if (artist && weight !== 0) applyArtistSignal(artist, decayedWeight(weight, ts), trackId, u);
 }
 
-// Decadimento temporale dei gusti — UNICA formula, usata in scrittura
-// (bumpTaste, importBackup) e in lettura (tasteProfile): i gusti recenti
-// pesano di più (half-life ~45 giorni); i segnali negativi decadono più
-// lentamente (un "dislike" resta affidabile a lungo, half-life ~90gg).
+// Decadimento temporale dei gusti — la formula è in shared/taste.ts
+// (decayedWeight, re-esportata sopra): half-life 45gg positivi, 90gg negativi.
 // Regola fondamentale: il peso memorizzato è sempre "a updated_at". Prima di
 // sommare un nuovo segnale va decaduto FINO A ORA — sommare il delta al peso
 // grezzo e poi azzerare updated_at resuscita al 100% tutto il peso storico
 // non decaduto (un play su un artista sentito mesi fa lo riportava in cima).
-export const decayedWeight = (w: number, updatedAt: number, now = Date.now()): number => {
-  const days = Math.max(0, (now - updatedAt) / 86_400_000);
-  return w * Math.pow(0.5, days / (w >= 0 ? 45 : 90));
-};
-
 export function bumpTaste(kind: 'artist' | 'genre' | 'tag', value: string, delta: number, u: number): void {
   const db = getDb();
   // I pesi possono scendere sotto zero: un artista "disliked" viene penalizzato nei suggerimenti.
@@ -311,16 +373,28 @@ export function bumpTaste(kind: 'artist' | 'genre' | 'tag', value: string, delta
 }
 
 // Brani da non riproporre: più skip/hide che play = l'utente li salta di proposito.
-// Copre locali E remoti (gli eventi portano sempre artist+title dopo il backfill).
+// Conteggio sul TITOLO BASE (trackBaseKey): gli skip di "Song" e "Song (Live)"
+// si sommano — una versione alternativa non azzerava il contatore (il GROUP BY
+// esatto SQL divideva il segnale tra varianti e la soglia non scattava mai).
+// I play annullati dagli skip accoppiati non ci sono più nella tabella (li
+// cancella recordEvent) — il rapporto skips/plays riflette la realtà.
 export function negativeTracks(u: number): { artist: string; title: string }[] {
   const rows = getDb().prepare(
-    `SELECT artist, title,
-       SUM(CASE WHEN type IN ('skip','hide') THEN 1 ELSE 0 END) AS skips,
-       SUM(CASE WHEN type='play' THEN 1 ELSE 0 END) AS plays
-     FROM events
-     WHERE title IS NOT NULL AND type IN ('skip','play','hide') AND user_id=?
-     GROUP BY artist, title HAVING skips >= 2 AND skips > plays`).all(u) as { artist: string; title: string }[];
-  return rows.map((r) => ({ artist: r.artist, title: r.title }));
+    `SELECT artist, title, type FROM events
+     WHERE title IS NOT NULL AND type IN ('skip','play','hide') AND user_id=?`).all(u) as
+    { artist: string; title: string; type: string }[];
+  const counts = new Map<string, { skips: number; plays: number; artist: string; title: string }>();
+  for (const r of rows) {
+    const k = trackBaseKey(r.artist, r.title);
+    if (!k || k === '|') continue;
+    const c = counts.get(k) ?? { skips: 0, plays: 0, artist: r.artist, title: r.title };
+    if (r.type === 'play') c.plays++;
+    else c.skips++;
+    counts.set(k, c);
+  }
+  return [...counts.values()]
+    .filter((c) => c.skips >= 2 && c.skips > c.plays)
+    .map((c) => ({ artist: c.artist, title: c.title }));
 }
 
 export function tasteProfile(u: number, kind?: string): { kind: string; value: string; weight: number }[] {

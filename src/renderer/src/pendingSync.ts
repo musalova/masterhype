@@ -26,8 +26,8 @@ const K_DL = () => `mh-pending-dl:u${myUserId()}`;            // download da far
 const K_SET = () => `mh-pending-settings:u${myUserId()}`;     // patch settings (single-slot merged)
 
 interface PendingLike { videoId: string; liked: boolean; t: TrackRef; ts: number; __tries?: number }
-interface PendingLibLike { id: number; liked: boolean; ts: number; __tries?: number }
-interface PendingEvent { trackId?: number; artist: string; title: string; videoId: string; thumbnail?: string; type: 'play' | 'skip' | 'hide'; ts: number; __tries?: number }
+interface PendingLibLike { id: number; liked: boolean; ts: number; artist?: string; title?: string; __tries?: number }
+interface PendingEvent { trackId?: number; artist: string; title: string; videoId: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts: number; __tries?: number }
 interface PendingPick { query: string; t: TrackRef; ts: number; __tries?: number }
 interface PendingListen extends ListenReport { ts: number; __tries?: number }
 export interface PendingPlOp {
@@ -83,21 +83,44 @@ export function queueRemoteLike(t: TrackRef, liked: boolean): void {
   const l = read<PendingLike>(K_LIKES()).filter((x) => x.videoId !== t.videoId); // last-write wins
   l.push({ videoId: t.videoId, liked, t, ts: Date.now() });
   write(K_LIKES(), l.slice(-CAP.likes));
+  void import('./spillGenres').then((m) => m.primeSpillGenre(t.artist)).catch(() => {});
 }
 
-export function queueLibLike(id: number, liked: boolean): void {
+// artist/title opzionali ma preziosi: senza, un like su traccia libreria fatto
+// offline era INVISIBILE ai gusti locali fino al drain (la coda portava solo
+// l'id) — i gusti del telefono devono muoversi subito come sul PC.
+export function queueLibLike(id: number, liked: boolean, meta?: { artist?: string; title?: string }): void {
   // Gli id sintetici (<=0, brani "solo telefono") violano la FK di track_likes
   // sul server: il drain non li evaderebbe MAI → veleno in coda. Non entrano.
   if (!(id > 0)) return;
   const l = read<PendingLibLike>(K_LIB_LIKES()).filter((x) => x.id !== id);
-  l.push({ id, liked, ts: Date.now() });
+  l.push({ id, liked, ts: Date.now(), artist: meta?.artist, title: meta?.title });
   write(K_LIB_LIKES(), l.slice(-CAP.likes));
+  void import('./spillGenres').then((m) => m.primeSpillGenre(meta?.artist)).catch(() => {});
+}
+
+// Eviction per valore del segnale: oltre cap si sacrificano prima i play più
+// vecchi (peso debole +1, molto frequenti) — skip/hide/download portano il
+// segnale forte e non devono evaporare per una coda lunga. Prima il taglio
+// FIFO colpiva alla cieca: un mese lontano dal PC bruciava skip e dislike
+// insieme ai play. L'ordine cronologico residuo si preserva (il drain lo usa
+// per la catena delle co-occorrenze).
+function capEvents(l: PendingEvent[]): PendingEvent[] {
+  let excess = l.length - CAP.events;
+  if (excess <= 0) return l;
+  const out: PendingEvent[] = [];
+  for (const e of l) {
+    if (excess > 0 && e.type === 'play') { excess--; continue; }
+    out.push(e);
+  }
+  return out.slice(-CAP.events); // play insufficienti: taglio FIFO residuo
 }
 
 export function queueEvent(e: Omit<PendingEvent, 'ts'>): void {
   const l = read<PendingEvent>(K_EVENTS());
   l.push({ ...e, ts: Date.now() });
-  write(K_EVENTS(), l.slice(-CAP.events));
+  write(K_EVENTS(), capEvents(l));
+  void import('./spillGenres').then((m) => m.primeSpillGenre(e.artist)).catch(() => {});
 }
 
 // Apprendimento ricerca: la scelta fatta offline vale la prossima query uguale
@@ -112,6 +135,7 @@ export function queueListen(r: ListenReport): void {
   const l = read<PendingListen>(K_LISTEN());
   l.push({ ...r, ts: Date.now() });
   write(K_LISTEN(), l.slice(-CAP.listen));
+  void import('./spillGenres').then((m) => m.primeSpillGenre(r.artist)).catch(() => {});
 }
 
 // Operazioni playlist fatte offline: riprodotte IN ORDINE al reconnect e,
@@ -294,16 +318,19 @@ export async function drainPending(): Promise<DrainResult> {
     const tasteSignals = async (defer?: (x: { ts?: number }) => boolean) => {
       add(await drainOne<PendingLike>(K_LIKES(),
         (a, b) => a.videoId === b.videoId,
-        (l) => api().library.likeRemote(l.t, l.liked).then(() => {}), undefined, defer));
+        (l) => api().library.likeRemote(l.t, l.liked, l.ts).then(() => {}), undefined, defer));
 
       add(await drainOne<PendingLibLike>(K_LIB_LIKES(),
         (a, b) => a.id === b.id,
-        (l) => api().library.like(l.id, l.liked).then(() => {}),
+        (l) => api().library.like(l.id, l.liked, l.ts).then(() => {}),
         (l) => !(l.id > 0), defer)); // id sintetici: mai evadibili
 
       add(await drainOne<PendingEvent>(K_EVENTS(),
         (a, b) => a.ts === b.ts && a.videoId === b.videoId,
-        ({ ts: _ts, __tries: _x, ...e }) => api().library.remoteEvent({
+        // Il ts VIAGGIA col segnale: il PC lo usa per l'evento (contesto
+        // orario reale, finestra co-oc corretta, decadimento ancorato al
+        // gesto) — prima era strippato e tutto collassava al momento del drain.
+        ({ __tries: _x, ...e }) => api().library.remoteEvent({
           ...e,
           // trackId sintetici/negativi (brani solo-telefono): evento per videoId
           trackId: e.trackId != null && e.trackId > 0 ? e.trackId : undefined,
@@ -311,7 +338,7 @@ export async function drainPending(): Promise<DrainResult> {
 
       add(await drainOne<PendingListen>(K_LISTEN(),
         (a, b) => a.ts === b.ts && a.videoId === b.videoId,
-        ({ ts: _ts, __tries: _tries, ...r }) => api().library.listen(r).then(() => {}), undefined, defer));
+        ({ __tries: _tries, ...r }) => api().library.listen(r).then(() => {}), undefined, defer));
     };
     await tasteSignals(resetTs > 0 ? (x) => !isPreReset(x) : undefined);
 

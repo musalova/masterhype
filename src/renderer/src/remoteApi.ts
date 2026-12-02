@@ -19,13 +19,24 @@ import {
 } from './direct';
 
 // ---- Fallback autonomo + cache read-only ----
-// ytCall: PC giù (rete o fetch fallita → online=false) → il telefono risolve
-// da solo via YouTube diretto. Un errore APPLICATIVO del server (es. 500 su un
-// videoId) NON scatta il fallback: verrebbe nascosto dal doppio tentativo.
+// ytCall: il telefono ripiega sul diretto YouTube in due casi:
+// 1) PC giù (rete o fetch fallita → online=false) — da sempre;
+// 2) errore APPLICATIVO del server (PC vivo ma il suo YouTube è morto:
+//    internet del PC giù, IP flaggato, yt-dlp datato) — il telefono ha la
+//    sua rete e non c'è motivo di mostrare un errore quando può risolvere
+//    da solo: la ricerca vale più del perché è fallita. Il fallimento resta
+//    in telemetria (kind 'pc-yt') così il PC impara che il suo upstream è
+//    rotto. Costo del doppio tentativo quando entrambi falliscono: qualche
+//    secondo in più prima dello stesso errore — accettabile contro il caso
+//    "musica ferma a un metro da una rete funzionante".
 async function ytCall<T>(remote: () => Promise<T>, direct: () => Promise<T>): Promise<T> {
   if (!isOnline()) return direct();
   try { return await remote(); }
-  catch (e) { return isOnline() ? Promise.reject(e) : direct(); }
+  catch (e) {
+    if (!isOnline()) return direct();
+    enqueueIssue('pc-yt', { message: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    return direct();
+  }
 }
 
 // Solo per la RISOLUZIONE DEGLI STREAM (url da suonare): la cascata diretta
@@ -158,7 +169,7 @@ export const remoteApi: MasterHypeApi = {
     stats: () => cached<AppStats>(`mh-stats-cache:u${myUserId()}`, () => call(IPC.libraryStats))
       .then(async (s) => (isOnline() ? s : (await import('./localData')).localStats(s)))
       .catch(async (e) => { if (isOnline()) throw e; return (await import('./localData')).localStats(null); }),
-    like: (id, liked) => call(IPC.libraryLike, id, liked),
+    like: (id, liked, ts) => call(IPC.libraryLike, id, liked, ts),
     play: (id) => call(IPC.libraryPlay, id),
     skip: (id) => call(IPC.librarySkip, id),
     importFiles: () => Promise.resolve(0), // niente file system del PC dal telefono
@@ -193,15 +204,78 @@ export const remoteApi: MasterHypeApi = {
     },
     remoteEvent: (e) => call(IPC.libraryRemoteEvent, e),
     taste: async (k) => {
+      const key = `mh-taste-cache:u${myUserId()}:${k ?? 'all'}`;
+      type Rows = { kind: string; value: string; weight: number }[];
+      // Cache TIMESTAMPATA {at, rows}: il telefono decade i pesi del PC
+      // dall'istante dello snapshot — parità di decadimento anche a PC spento
+      // per settimane. Retrocompat: una copia legacy (array nudo) si legge
+      // ancora, trattata come fresca.
+      const readCache = (): { at: number; rows: Rows } | null => {
+        const j = cacheGet<{ at?: number; rows?: Rows } | Rows>(key);
+        if (Array.isArray(j)) return { at: Date.now(), rows: j };
+        return j?.rows ? { at: j.at ?? Date.now(), rows: j.rows } : null;
+      };
       try {
-        const base = await cached<{ kind: string; value: string; weight: number }[]>(`mh-taste-cache:u${myUserId()}:${k ?? 'all'}`, () => call(IPC.libraryTaste, k));
-        // Offline: ultima copia del PC + i segnali raccolti nel frattempo
-        return isOnline() ? base : (await import('./localData')).mergeTaste(base, k);
+        if (!isOnline()) {
+          const c = readCache();
+          if (c) return (await import('./localData')).mergeTaste(c.rows.map((r) => ({ ...r, at: c.at })), k);
+          const t = (await import('./localData')).localTaste(k);
+          if (!t.length) throw new Error('offline — nessuna copia locale');
+          return t;
+        }
+        const rows = await call(IPC.libraryTaste, k) as Rows;
+        if (rows != null) {
+          try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), rows })); markPcFresh(); } catch { /* quota */ }
+          return rows;
+        }
+        const c = readCache();
+        if (c) return c.rows;
+        return rows;
       } catch (e) {
         if (isOnline()) throw e;
+        const c = readCache();
+        if (c) return (await import('./localData')).mergeTaste(c.rows.map((r) => ({ ...r, at: c.at })), k);
         const t = (await import('./localData')).localTaste(k);
         if (!t.length) throw e; // niente segnali: il chiamante usa il suo fallback
         return t;
+      }
+    },
+    // Co-ascolti e griglia contesto orario: copie timestampate — la stazione
+    // offline espande con la storia reale del PC e boosta l'ora giusta.
+    cooc: async () => {
+      const key = `mh-cooc-cache:u${myUserId()}`;
+      try {
+        const r = await call<[string, string, number][]>(IPC.libraryCooc);
+        try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), rows: r })); markPcFresh(); } catch { /* quota */ }
+        return r;
+      } catch (e) {
+        if (isOnline()) throw e;
+        return cacheGet<{ rows?: [string, string, number][] }>(key)?.rows ?? [];
+      }
+    },
+    contextGrid: async () => {
+      const key = `mh-ctx-cache:u${myUserId()}`;
+      try {
+        const r = await call<[string, number, number, number][]>(IPC.libraryContextGrid);
+        try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), rows: r })); markPcFresh(); } catch { /* quota */ }
+        return r;
+      } catch (e) {
+        if (isOnline()) throw e;
+        return cacheGet<{ rows?: [string, number, number, number][] }>(key)?.rows ?? [];
+      }
+    },
+    // Saldi affinità brano: copia timestampata come i negativi — il telefono
+    // ordina preferiti/top/mix con la stessa graduatoria del PC anche offline.
+    affinity: async () => {
+      const key = `mh-aff-cache:u${myUserId()}`;
+      try {
+        const r = await call<[string, number][]>(IPC.libraryAffinity);
+        try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), rows: r })); markPcFresh(); } catch { /* quota */ }
+        return r;
+      } catch (e) {
+        if (isOnline()) throw e;
+        const c = cacheGet<{ rows?: [string, number][] }>(key);
+        return c?.rows ?? [];
       }
     },
     tasteReset: () => call(IPC.libraryTasteReset),

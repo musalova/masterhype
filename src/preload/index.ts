@@ -55,7 +55,7 @@ const api = {
     remove: (id: number): Promise<void> => ipcRenderer.invoke(IPC.libraryRemove, id),
     restore: (id: number): Promise<void> => ipcRenderer.invoke(IPC.libraryRestore, id),
     stats: (): Promise<AppStats> => ipcRenderer.invoke(IPC.libraryStats),
-    like: (id: number, liked: boolean): Promise<void> => ipcRenderer.invoke(IPC.libraryLike, id, liked),
+    like: (id: number, liked: boolean, ts?: number): Promise<void> => ipcRenderer.invoke(IPC.libraryLike, id, liked, ts),
     play: (id: number): Promise<void> => ipcRenderer.invoke(IPC.libraryPlay, id),
     skip: (id: number): Promise<void> => ipcRenderer.invoke(IPC.librarySkip, id),
     importFiles: (paths: string[]): Promise<number> => ipcRenderer.invoke(IPC.libraryImport, paths),
@@ -63,18 +63,22 @@ const api = {
     // Copertina come data: URI: MediaImage.src della Media Session rifiuta media://
     coverData: (id: number): Promise<string | null> => ipcRenderer.invoke(IPC.libraryCover, id),
     // like su tracce non scaricate + eventi di ascolto da stream remoto
-    likeRemote: (t: TrackRef, liked: boolean): Promise<void> => ipcRenderer.invoke(IPC.libraryLikeRemote, t, liked),
+    likeRemote: (t: TrackRef, liked: boolean, ts?: number): Promise<void> => ipcRenderer.invoke(IPC.libraryLikeRemote, t, liked, ts),
     remoteLikes: (): Promise<RemoteLike[]> => ipcRenderer.invoke(IPC.libraryRemoteLikes),
     // Brani da non riproporre (skip/hide > play): il telefono li cacha per
     // il filtro delle scalette a PC spento — stessa chiave trackBaseKey.
     negatives: (): Promise<{ artist: string; title: string }[]> => ipcRenderer.invoke(IPC.libraryNegative),
-    remoteEvent: (e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' }): Promise<void> =>
+    // Saldi affinità brano decaduti: il telefono li cacha per ordinare offline
+    affinity: (): Promise<[string, number][]> => ipcRenderer.invoke(IPC.libraryAffinity),
+    cooc: (): Promise<[string, string, number][]> => ipcRenderer.invoke(IPC.libraryCooc),
+    contextGrid: (): Promise<[string, number, number, number][]> => ipcRenderer.invoke(IPC.libraryContextGrid),
+    remoteEvent: (e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts?: number }): Promise<void> =>
       ipcRenderer.invoke(IPC.libraryRemoteEvent, e),
     taste: (kind?: string): Promise<{ kind: string; value: string; weight: number }[]> =>
       ipcRenderer.invoke(IPC.libraryTaste, kind),
     tasteReset: (): Promise<void> => ipcRenderer.invoke(IPC.libraryTasteReset),
     // Motore gusti v2: completamento reale dell'ascolto (0..1) e onboarding
-    listen: (r: { trackId?: number; videoId?: string; artist: string; title?: string; thumbnail?: string; playedS: number; durationS?: number }): Promise<void> =>
+    listen: (r: { trackId?: number; videoId?: string; artist: string; title?: string; thumbnail?: string; playedS: number; durationS?: number; ts?: number }): Promise<void> =>
       ipcRenderer.invoke(IPC.libraryListen, r),
     tasteSeed: (names: string[]): Promise<void> => ipcRenderer.invoke(IPC.libraryTasteSeed, names),
     // Broadcast "libreria cambiata" dall'altro dispositivo → ricarica live

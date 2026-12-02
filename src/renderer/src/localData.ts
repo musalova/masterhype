@@ -1,7 +1,13 @@
 import type { AppStats, LibraryTrack, Playlist, TrackRef } from '../../shared/types';
-import { signalWeight, listenTasteWeight, trackBaseKey, SEED_WEIGHT } from '../../shared/taste';
+import {
+  signalWeight, listenTasteWeight, listenClass, trackBaseKey, SEED_WEIGHT,
+  decayedWeight, foldTasteSignals, annulPlaysForSkips, normText,
+  AFFINITY_WEIGHT, affinityOf, TAG_SPILL,
+} from '../../shared/taste';
+import type { TasteSignal } from '../../shared/taste';
 import { myUserId } from './remote';
 import { phoneIndex, phoneVidId } from './phoneLocal';
+import { spillGenreOf, harvestLibGenres, primeSpillGenre } from './spillGenres';
 import type { PendingPlOp } from './pendingSync';
 
 // Dati "locali" del telefono quando il PC non c'è (spento o modalità senza PC):
@@ -32,7 +38,7 @@ export function applyPendingLibOps(lib: LibraryTrack[]): LibraryTrack[] {
 
 // Libreria nota al telefono: ultima copia del PC + righe "solo telefono",
 // meno i soft-delete ancora in coda.
-function knownLibrary(): LibraryTrack[] {
+export function knownLibrary(): LibraryTrack[] {
   const raw = readJson<LibraryTrack[]>(`mh-lib-cache:u${myUserId()}`, []);
   const lib = Array.isArray(raw) ? raw : [];
   const have = new Set(lib.map((t) => t.id));
@@ -167,48 +173,273 @@ export function pendingTasteResetTs(): number {
   return ts;
 }
 
-// signalsOnly: solo i segnali accodati (da sommare ai gusti già calcolati dal
-// PC); altrimenti anche like/ascolti della libreria nota (modalità senza PC).
-export function localTaste(kind?: string, signalsOnly = false): TasteRow[] {
-  const u = myUserId();
+// Eventi pendenti con gli stessi aggiustamenti del PC: i play annullati dagli
+// skip/hide accoppiati escono (annulPlaysForSkips, stessa finestra del server)
+// — il saldo netto di uno skip è −1 e i conteggi skip-vs-play sono reali.
+function pendingEvents(u: number, resetTs: number): Ev[] {
+  const evs = readJson<Ev[]>(`mh-pending-events:u${u}`, []).filter((e) => (e.ts ?? 0) > resetTs);
+  return annulPlaysForSkips(evs);
+}
+
+// Segnali pesati per artista (chiave trim-lowercase, come taste_profile sul
+// PC) con il timestamp REALE del gesto: il fold li replaya con la stessa
+// semantica di bumpTaste — decadimento incluso. Fonti: eventi (annullati),
+// completamenti ≥85%, like/unlike remoti E su libreria (prima invisibili!),
+// seed di onboarding. `libSynthesis`: in modalità senza PC anche i like già
+// presenti nella libreria nota (ancorati ad addedAt, deduplicati dalle op in
+// coda — mai doppi). NESSUNA sintesi da playCount: il PC non usa mai il
+// conteggio grezzo nei gusti (era una formula inventata, e doppio-contava
+// gli stessi ascolti già presenti come eventi).
+function collectArtistSignals(u: number, libSynthesis: boolean): Map<string, TasteSignal[]> {
   const resetTs = pendingTasteResetTs();
-  const w = new Map<string, number>();
-  const bump = (artist: string | undefined, d: number) => {
+  const out = new Map<string, TasteSignal[]>();
+  const push = (artist: string | undefined, ts: number | undefined, delta: number) => {
     const a = artist?.trim().toLowerCase();
-    if (a && !a.startsWith('[object')) w.set(a, (w.get(a) ?? 0) + d);
+    if (!a || a.startsWith('[object') || !delta) return;
+    const l = out.get(a) ?? [];
+    l.push({ ts: ts ?? Date.now(), delta });
+    out.set(a, l);
   };
   const after = (x: { ts?: number }) => (x.ts ?? 0) > resetTs;
-  for (const e of readJson<Ev[]>(`mh-pending-events:u${u}`, []).filter(after)) bump(e.artist, signalWeight(e.type ?? ''));
+  for (const e of pendingEvents(u, resetTs)) push(e.artist, e.ts, signalWeight(e.type ?? ''));
   // Completamenti: stessa regola del PC — +1.2 solo se ≥85% (o ≥4 min), i
   // parziali contano come evento ma non muovono i gusti.
-  for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter(after)) bump(e.artist, listenTasteWeight(e.playedS ?? 0, e.durationS));
-  for (const l of readJson<{ liked: boolean; t?: TrackRef; ts?: number }[]>(`mh-pending-likes:u${u}`, []).filter(after)) bump(l.t?.artist, signalWeight(l.liked ? 'like' : 'unlike'));
+  for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter(after))
+    push(e.artist, e.ts, listenTasteWeight(e.playedS ?? 0, e.durationS));
+  for (const l of readJson<{ liked: boolean; t?: TrackRef; ts?: number }[]>(`mh-pending-likes:u${u}`, []).filter(after))
+    push(l.t?.artist, l.ts, signalWeight(l.liked ? 'like' : 'unlike'));
+  for (const l of readJson<{ id: number; liked: boolean; ts?: number; artist?: string }[]>(`mh-pending-liblikes:u${u}`, []).filter(after))
+    push(l.artist, l.ts, signalWeight(l.liked ? 'like' : 'unlike'));
   // Seed di onboarding accodati (op 'tasteSeed', args [nomi]): sul PC ogni
-  // artista vale SEED_WEIGHT (engine.seedTaste) — qui lo stesso peso, così
-  // "costruisco i mix sui tuoi artisti" è vero già a PC spento, non dopo il drain.
+  // artista vale SEED_WEIGHT (engine.seedTaste) — qui lo stesso peso.
   for (const o of readJson<PendingPlOp[]>(PL_KEY(), []).filter(after))
-    if (o.op === 'tasteSeed') for (const n of (o.args[0] as string[]) ?? []) bump(n, SEED_WEIGHT);
-  const lib = signalsOnly || resetTs ? [] : knownLibrary();
-  for (const t of lib) { if (t.liked) bump(t.artist, signalWeight('like')); if (t.playCount) bump(t.artist, Math.min(5, t.playCount * 0.3)); }
-  const artists = [...w.entries()].map(([value, weight]) => ({ kind: 'artist', value, weight }));
-  const g = new Map<string, number>();
-  for (const t of lib) if (t.genre) g.set(t.genre.toLowerCase(), (g.get(t.genre.toLowerCase()) ?? 0) + 1 + (t.liked ? 2 : 0));
-  const genres = [...g.entries()].map(([value, weight]) => ({ kind: 'genre', value, weight }));
+    if (o.op === 'tasteSeed') for (const n of (o.args[0] as string[]) ?? []) push(n, o.ts, SEED_WEIGHT);
+  if (libSynthesis && !resetTs) {
+    // Like già presenti in libreria: coprono il pre-storia delle code (cache
+    // PC senza cache gusti). Dedup: una traccia con op di like in coda è già
+    // contata dal segnale — mai due volte.
+    const pendIds = new Set(readJson<{ id: number }[]>(`mh-pending-liblikes:u${u}`, []).map((x) => x.id));
+    const pendVids = new Set(readJson<{ videoId: string }[]>(`mh-pending-likes:u${u}`, []).map((x) => x.videoId));
+    for (const t of knownLibrary()) {
+      if (!t.liked || pendIds.has(t.id) || (t.videoId && pendVids.has(t.videoId))) continue;
+      push(t.artist, t.addedAt || undefined, signalWeight('like'));
+    }
+  }
+  return out;
+}
+
+// Spillover generi: TAG_SPILL del segnale artista gocciola sul genere noto
+// (ID3 libreria → iTunes → MusicBrainz), come la cascata Last.fm/ID3 del PC.
+function collectGenreSignals(artistSigs: Map<string, TasteSignal[]>): Map<string, TasteSignal[]> {
+  const out = new Map<string, TasteSignal[]>();
+  for (const [artist, sigs] of artistSigs) {
+    const g = spillGenreOf(normText(artist));
+    if (!g) { if (sigs.length) primeSpillGenre(artist); continue; }
+    for (const tag of g.split('|').slice(0, 3)) {
+      const k = tag.trim().toLowerCase();
+      if (!k) continue;
+      const l = out.get(k) ?? [];
+      for (const s of sigs) l.push({ ts: s.ts, delta: s.delta * TAG_SPILL });
+      out.set(k, l);
+    }
+  }
+  return out;
+}
+
+// signalsOnly: solo i segnali accodati (da sommare ai gusti già calcolati dal
+// PC); altrimenti anche like della libreria nota (modalità senza PC).
+// I pesi escono DECADUTI a ora — stessa lettura di tasteProfile sul PC.
+export function localTaste(kind?: string, signalsOnly = false): TasteRow[] {
+  const u = myUserId();
+  const artistSigs = collectArtistSignals(u, !signalsOnly);
+  const now = Date.now();
+  const artists: TasteRow[] = [...artistSigs.entries()]
+    .map(([value, sigs]) => ({ kind: 'artist', value, weight: foldTasteSignals(0, 0, sigs, now) }))
+    .filter((r) => r.weight !== 0);
+  const genreSigs = collectGenreSignals(artistSigs);
+  const genres: TasteRow[] = [...genreSigs.entries()]
+    .map(([value, sigs]) => ({ kind: 'genre', value, weight: foldTasteSignals(0, 0, sigs, now) }));
+  // In modalità senza PC i generi ID3 della libreria nota fanno da contesto
+  // minimo anche senza segnali (pari merito col fallback ID3 del PC): quota
+  // piccola, fresca solo se la libreria è recente.
+  if (!signalsOnly) {
+    harvestLibGenres(knownLibrary());
+    for (const t of knownLibrary()) {
+      const g = (t.genre ?? '').trim().toLowerCase();
+      if (!g) continue;
+      const cur = genres.find((x) => x.value === g);
+      const d = decayedWeight((t.liked ? 1 : 0.3), t.addedAt || now, now);
+      if (cur) cur.weight += d;
+      else if (d > 0.01) genres.push({ kind: 'genre', value: g, weight: d });
+    }
+  }
   const all = [...artists, ...genres].sort((a, b) => b.weight - a.weight);
   return kind ? all.filter((x) => x.kind === kind) : all;
 }
 
+// Riga di cache gusti del PC con l'ancora temporale dello snapshot.
+export type CachedTasteRow = TasteRow & { at?: number };
+
 // Gusti del PC (ultima copia) + segnali raccolti offline dopo quella copia.
-export function mergeTaste(base: TasteRow[] | null | undefined, kind?: string): TasteRow[] {
+// NON una somma grezza: ogni riga parte dal suo peso allo snapshot e i
+// segnali si replayano in ordine con la semantica esatta di bumpTaste
+// (decade-poi-somma) — i gusti sul telefono invecchiano come sul PC, i
+// blocchi si estinguono in ~90gg anche a PC spento per mesi.
+export function mergeTaste(base: (TasteRow & { at?: number })[] | null | undefined, kind?: string): TasteRow[] {
   const reset = pendingTasteResetTs() > 0;
+  const now = Date.now();
+  const u = myUserId();
+  const artistSigs = collectArtistSignals(u, false);
+  const genreSigs = collectGenreSignals(artistSigs);
   const m = new Map<string, TasteRow>();
-  for (const r of reset ? [] : base ?? []) m.set(`${r.kind}|${r.value}`, { ...r });
-  for (const r of localTaste(kind, true)) {
-    const k = `${r.kind}|${r.value}`;
-    const cur = m.get(k);
-    if (cur) cur.weight += r.weight; else m.set(k, { ...r });
+  for (const r of reset ? [] : base ?? []) {
+    const anchor = r.at && r.at > 0 ? r.at : now;
+    // Righe artista/genere: fold dei segnali pendenti sopra lo snapshot.
+    // Tag: nessun segnale locale — solo decadimento dall'ancora a ora.
+    const sigs = r.kind === 'artist' ? artistSigs.get(r.value) ?? []
+      : r.kind === 'genre' ? genreSigs.get(r.value) ?? []
+      : [];
+    const w = foldTasteSignals(r.weight, anchor, sigs, now);
+    if (w !== 0 || sigs.length === 0) m.set(`${r.kind}|${r.value}`, { kind: r.kind, value: r.value, weight: w });
   }
-  return [...m.values()].sort((a, b) => b.weight - a.weight);
+  // Chiavi nuove, mai viste dal PC: fold da zero.
+  for (const [value, sigs] of artistSigs) {
+    const k = `artist|${value}`;
+    if (!m.has(k)) {
+      const w = foldTasteSignals(0, 0, sigs, now);
+      if (w !== 0) m.set(k, { kind: 'artist', value, weight: w });
+    }
+  }
+  for (const [value, sigs] of genreSigs) {
+    const k = `genre|${value}`;
+    if (!m.has(k)) {
+      const w = foldTasteSignals(0, 0, sigs, now);
+      if (w !== 0) m.set(k, { kind: 'genre', value, weight: w });
+    }
+  }
+  const all = [...m.values()].sort((a, b) => b.weight - a.weight);
+  return kind ? all.filter((x) => x.kind === kind) : all;
+}
+
+// ---- Affinità per brano, contesto orario, co-ascolti: le stesse viste del
+// PC (engine.ts) ricostruite sul log pendente. In modalità senza PC il log è
+// TUTTA la storia → parità piena; a PC spento copre il periodo offline, e la
+// cache affinità del PC (mh-aff-cache) porta il resto. ----
+
+// Eventi rilevanti per l'affinità brano, con la classe dei completamenti.
+function affinityEvents(u: number): { key: string; type: string; ts: number }[] {
+  const resetTs = pendingTasteResetTs();
+  const out: { key: string; type: string; ts: number }[] = [];
+  const push = (artist: string | undefined, title: string | undefined, type: string, ts: number | undefined) => {
+    if (!artist || !title || !AFFINITY_WEIGHT[type]) return;
+    out.push({ key: trackBaseKey(artist, title), type, ts: ts ?? 0 });
+  };
+  for (const e of pendingEvents(u, resetTs)) push(e.artist, e.title, e.type ?? '', e.ts);
+  for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter((x) => (x.ts ?? 0) > resetTs)) {
+    const cls = listenClass(e.playedS ?? 0, e.durationS);
+    if (cls) push(e.artist, e.title, cls, e.ts);
+  }
+  for (const l of readJson<{ liked: boolean; t?: TrackRef; ts?: number }[]>(`mh-pending-likes:u${u}`, []))
+    if ((l.ts ?? 0) > resetTs && l.t) push(l.t.artist, l.t.title, l.liked ? 'like' : 'unlike', l.ts);
+  for (const l of readJson<{ liked: boolean; ts?: number; artist?: string; title?: string }[]>(`mh-pending-liblikes:u${u}`, []))
+    if ((l.ts ?? 0) > resetTs && l.artist && l.title) push(l.artist, l.title, l.liked ? 'like' : 'unlike', l.ts);
+  return out;
+}
+
+// Saldo brano decaduto (stessa tabella AFFINITY_WEIGHT del PC). La copia del
+// PC (scaricata quando era online) copre la storia pre-offline; i segnali
+// pendenti la aggiornano. Chiave base: un remaster eredita il saldo.
+export function localAffinity(): Map<string, number> {
+  const u = myUserId();
+  const out = new Map<string, number>();
+  const cached = readJson<{ at?: number; rows?: [string, number][] }>(`mh-aff-cache:u${u}`, {});
+  const resetTs = pendingTasteResetTs();
+  if (!resetTs) for (const [k, v] of cached.rows ?? []) out.set(k, v);
+  const groups = new Map<string, { type: string; ts: number }[]>();
+  for (const e of affinityEvents(u)) {
+    const l = groups.get(e.key) ?? [];
+    l.push({ type: e.type, ts: e.ts });
+    groups.set(e.key, l);
+  }
+  const now = Date.now();
+  for (const [k, evs] of groups) out.set(k, (out.get(k) ?? 0) + affinityOf(evs, now));
+  return out;
+}
+
+// Boost contestuale 0..1 per la fascia oraria corrente — la stessa query del
+// PC (±2h, feriale/festivo, ultimi 120gg) sul log pendente: gli ascolti del
+// telefono portano il ts reale, quindi ora e giorno sono quelli veri.
+export function localContextBoosts(now = new Date()): Map<string, number> {
+  const out = new Map<string, number>();
+  const u = myUserId();
+  const h = now.getHours();
+  const weekend = now.getDay() === 0 || now.getDay() === 6;
+  const counts = new Map<string, number>();
+  const cutoff = Date.now() - 120 * 86_400_000;
+  const dh2 = (hh: number) => Math.min((hh - h + 24) % 24, (h - hh + 24) % 24) <= 2;
+  // Base: la griglia storica del PC (mh-ctx-cache) — gli ascolti di mesi
+  // contano anche a PC spento. Il filtro ±2h/feriale-festivo si applica ORA,
+  // alla lettura: la griglia è grezza apposta (l'ora della cache non conta).
+  const cached = readJson<{ rows?: [string, number, number, number][] }>(`mh-ctx-cache:u${u}`, {});
+  if (!pendingTasteResetTs()) {
+    for (const [artist, hour, we, n] of cached.rows ?? []) {
+      if ((we === 1) !== weekend || !dh2(hour)) continue;
+      counts.set(artist, (counts.get(artist) ?? 0) + n);
+    }
+  }
+  const consider = (artist: string | undefined, ts: number | undefined) => {
+    if (!artist || !ts || ts < cutoff) return;
+    const d = new Date(ts);
+    if (!dh2(d.getHours())) return;
+    if ((d.getDay() === 0 || d.getDay() === 6) !== weekend) return;
+    const a = normText(artist);
+    if (a) counts.set(a, (counts.get(a) ?? 0) + 1);
+  };
+  const resetTs = pendingTasteResetTs();
+  for (const e of pendingEvents(u, resetTs)) if (e.type === 'play') consider(e.artist, e.ts);
+  for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter((x) => (x.ts ?? 0) > resetTs))
+    if (listenClass(e.playedS ?? 0, e.durationS) === 'complete') consider(e.artist, e.ts);
+  const max = Math.max(0, ...counts.values());
+  if (max < 2) return out; // troppo pochi dati: nessun bias (come il PC)
+  for (const [a, n] of counts) out.set(a, n / max);
+  return out;
+}
+
+// Co-ascolti: due play entro 30 minuti = stessa sessione (regola del PC sul
+// log pendente — annullati inclusi: uno skippato non è un ascolto insieme).
+export function localCooc(artist: string, limit = 6): string[] {
+  const a0 = normText(artist);
+  if (!a0) return [];
+  const u = myUserId();
+  const resetTs = pendingTasteResetTs();
+  const pairs = new Map<string, number>();
+  // Base: le coppie storiche del PC (mh-cooc-cache) — la storia pre-offline
+  // espande la stazione anche a PC spento da settimane. Le chiavi sono norm
+  // su entrambi i lati (artist_cooc memorizza la forma normalizzata).
+  if (!resetTs) {
+    const cached = readJson<{ rows?: [string, string, number][] }>(`mh-cooc-cache:u${u}`, {});
+    for (const [a, b, n] of cached.rows ?? []) {
+      if (a === a0 && b !== a0) pairs.set(b, (pairs.get(b) ?? 0) + n);
+      else if (b === a0 && a !== a0) pairs.set(a, (pairs.get(a) ?? 0) + n);
+    }
+  }
+  // Le coppie del log pendente si SOMMANO: se un evento è ancora in coda non
+  // è nella storia del PC — e anche dopo il drain contare di più ciò che è
+  // recente è la direzione giusta (la cache si ri-allinea al prossimo sync).
+  const plays = pendingEvents(u, resetTs)
+    .filter((e) => e.type === 'play' && e.artist)
+    .sort((x, y) => (x.ts ?? 0) - (y.ts ?? 0));
+  let prev: { a: string; ts: number } | null = null;
+  for (const p of plays) {
+    const a = normText(p.artist ?? '');
+    const ts = p.ts ?? 0;
+    if (prev && a && prev.a && a !== prev.a && ts - prev.ts <= 30 * 60_000) {
+      if (prev.a === a0) pairs.set(a, (pairs.get(a) ?? 0) + 1);
+      else if (a === a0) pairs.set(prev.a, (pairs.get(prev.a) ?? 0) + 1);
+    }
+    if (a) prev = { a, ts };
+  }
+  return [...pairs.entries()].sort((x, y) => y[1] - x[1]).slice(0, limit).map(([k]) => k);
 }
 
 // Chiavi "artista|titolo-base" dei brani con segnale negativo offline
@@ -217,6 +448,13 @@ export function mergeTaste(base: TasteRow[] | null | undefined, kind?: string): 
 // La chiave è shared/taste.trackBaseKey — identica al server.
 export { trackBaseKey };
 
+// Chiavi "artista|titolo-base" dei brani da non riproporre — LA STESSA REGOLA
+// del PC (negativeTracks): almeno 2 skip/hide E più che i play, conteggiati
+// sul log pendente DOPO l'annullamento dei play accoppiati. Prima bastava UN
+// solo skip (magari una distrazione) per sotterrare il brano offline mentre
+// il PC lo serviva ancora — divergenza, non approssimazione. Gli unlike non
+// entrano: come sul PC pesano sull'artista (−3, spesso bloccante), non sul
+// brano specifico.
 export function localSkipKeys(): Set<string> {
   const u = myUserId();
   const resetTs = pendingTasteResetTs();
@@ -226,14 +464,17 @@ export function localSkipKeys(): Set<string> {
   // la cache resta valida anche dopo un reset accodato (parità col server).
   const neg = readJson<{ at?: number; keys?: string[] }>(`mh-neg-cache:u${u}`, {});
   for (const k of neg.keys ?? []) out.add(k);
-  for (const e of readJson<Ev[]>(`mh-pending-events:u${u}`, [])) {
-    if ((e.type === 'skip' || e.type === 'hide') && (e.ts ?? 0) > resetTs && e.artist && e.title) {
-      out.add(trackBaseKey(e.artist, e.title));
-    }
+  const counts = new Map<string, { skips: number; plays: number }>();
+  for (const e of pendingEvents(u, resetTs)) {
+    if (!e.artist || !e.title) continue;
+    if (e.type !== 'skip' && e.type !== 'hide' && e.type !== 'play') continue;
+    const k = trackBaseKey(e.artist, e.title);
+    const c = counts.get(k) ?? { skips: 0, plays: 0 };
+    if (e.type === 'play') c.plays++;
+    else c.skips++;
+    counts.set(k, c);
   }
-  for (const l of readJson<{ liked: boolean; t?: TrackRef; ts?: number }[]>(`mh-pending-likes:u${u}`, [])) {
-    if (!l.liked && l.t && (l.ts ?? 0) > resetTs) out.add(trackBaseKey(l.t.artist, l.t.title));
-  }
+  for (const [k, c] of counts) if (c.skips >= 2 && c.skips > c.plays) out.add(k);
   return out;
 }
 

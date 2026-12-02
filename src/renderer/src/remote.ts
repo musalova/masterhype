@@ -747,9 +747,19 @@ function learnFeed(feed: unknown): void {
   } catch { /* */ }
 }
 
+// Capacità opzionali del server (campo caps di /api/info): feature nuove del
+// protocollo che un PC pre-update non capirebbe — il client le usa solo se
+// dichiarate, altrimenti degrada invece di produrre danni (es. copie-phone
+// importate come 'local:' anonimi da un server che ignora ?vid).
+let serverCaps = new Set<string>();
+function learnCaps(caps: unknown): void {
+  serverCaps = new Set(Array.isArray(caps) ? caps.filter((c): c is string => typeof c === 'string') : []);
+}
+export function serverHasCap(cap: string): boolean { return serverCaps.has(cap); }
+
 // {alts} = il PC vero; 'auth' = token rifiutato (401); null = irraggiungibile
 // o risposta non nostra (captive portal, proxy: un 200 HTML non è il PC).
-async function fetchInfo(base: string): Promise<{ alts?: unknown; updateFeed?: unknown } | 'auth' | null> {
+async function fetchInfo(base: string): Promise<{ alts?: unknown; updateFeed?: unknown; caps?: unknown } | 'auth' | null> {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 5000);
   try {
@@ -788,7 +798,7 @@ async function probeRemoteHealth(): Promise<void> {
   const first = await fetchInfo(order[0]);
   if (first === 'auth') { resetToPairing(); return; }
   let winner: string | null = first ? order[0] : null;
-  let info: { alts?: unknown; updateFeed?: unknown } | null = first;
+  let info: { alts?: unknown; updateFeed?: unknown; caps?: unknown } | null = first;
   if (!winner && order.length > 1) {
     const alts = order.slice(1);
     const results = await Promise.all(alts.map(fetchInfo));
@@ -812,6 +822,7 @@ async function probeRemoteHealth(): Promise<void> {
     setOnline(true);
     learnAlts(info!.alts);
     learnFeed(info!.updateFeed);
+    learnCaps(info!.caps);
     openEvents();
     return;
   }

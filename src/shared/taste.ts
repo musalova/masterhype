@@ -67,6 +67,130 @@ export const listenTasteWeight = (playedS: number, durationS?: number): number =
 // Il segnale sull'artista gocciola su tag Last.fm / genere ID3 al 35%.
 export const TAG_SPILL = 0.35;
 
+// ---- Decadimento temporale — UNICA formula, condivisa PC↔telefono ----
+// Il peso memorizzato è sempre "a updatedAt": chi scrive decade prima il
+// residuo POI somma il delta (bumpTaste sul PC, fold dei segnali sul
+// telefono); chi legge porta a "ora". I positivi svaniscono in ~45gg
+// (half-life), i negativi in ~90gg (un blocco resta affidabile a lungo ma
+// si estingue da solo). Senza il telefono ereditava pesi CONGELATI:
+// blocchi eterni e gusti che non invecchiavano mai a PC spento.
+export const HALF_LIFE_POS_DAYS = 45;
+export const HALF_LIFE_NEG_DAYS = 90;
+export const decayedWeight = (w: number, updatedAt: number, now = Date.now()): number => {
+  const days = Math.max(0, (now - updatedAt) / 86_400_000);
+  return w * Math.pow(0.5, days / (w >= 0 ? HALF_LIFE_POS_DAYS : HALF_LIFE_NEG_DAYS));
+};
+
+// Replay ESATTO della semantica bumpTaste del PC su una serie di segnali
+// ordinati nel tempo: si parte da (w0 ancora t0) — la riga della cache PC o
+// zero — e per ogni segnale si decade il residuo fino al suo ts POI si somma
+// il delta. Uscita: peso decaduto a `now`, identico a ciò che leggerebbe il
+// PC se gli stessi segnali fossero passati da bumpTaste. I segnali più
+// vecchi dell'ancora (accodati prima dello snapshot ma non ancora drenati)
+// non ri-decadono all'indietro: decayedWeight clampa a 0 giorni.
+export interface TasteSignal { ts: number; delta: number }
+export const foldTasteSignals = (w0: number, t0: number, signals: TasteSignal[], now = Date.now()): number => {
+  let w = w0, t = t0;
+  for (const s of [...signals].sort((a, b) => a.ts - b.ts)) {
+    w = decayedWeight(w, t, s.ts) + s.delta;
+    t = Math.max(t, s.ts);
+  }
+  return decayedWeight(w, t, now);
+};
+
+// ---- Affinità per brano: tabella pesi + half-life, unica fonte ----
+// Sul PC (engine.trackAffinity) la legge la tabella events; sul telefono il
+// log dei segnali accodati — stessa mappa, stesso decadimento, stessa chiave.
+// Chiave: titolo BASE (trackBaseKey) — un like su "Song (Remastered)" è amore
+// per "Song": prima il PC indicizzava sulla chiave esatta e l'affinità si
+// spezzava tra versioni dello stesso brano (remaster/live/edit).
+export const AFFINITY_WEIGHT: Record<string, number> = {
+  play: 0.6, complete: 1.4, partial: 0.2, like: 3, skip: -1.5, hide: -3, unlike: -3, burn: 1.5, download: 1,
+};
+export const AFFINITY_HALF_LIFE_DAYS = 40;
+// Saldo decaduto di una serie di eventi (type, ts) per lo stesso brano.
+export const affinityOf = (evs: { type: string; ts: number }[], now = Date.now()): number => {
+  let s = 0;
+  for (const e of evs) {
+    const w = AFFINITY_WEIGHT[e.type];
+    if (!w) continue;
+    s += w * Math.pow(0.5, Math.max(0, (now - e.ts) / 86_400_000) / AFFINITY_HALF_LIFE_DAYS);
+  }
+  return s;
+};
+
+// ---- Annullamento play→skip: la stessa regola su PC e telefono ----
+// Il renderer registra SEMPRE il play all'avvio e, se si salta entro 30s,
+// anche lo skip. Senza annullamento il saldo dei due pesi (+1/−1) era ZERO:
+// lo skip non era un segnale ma il nulla — e "negativeTracks" (skip > play)
+// non poteva MAI scattare, perché ogni skip era inseparabile dal suo play.
+// Regola: uno skip/hide annulla il play dello stesso brano nella finestra
+// [skip−300s, skip]. Il renderer registra lo skip quando il brano viene
+// abbandonato prima della metà — su una canzone di 3-5 minuti vuol dire
+// fino a ~150s dall'avvio, più margini di latenza/coda: 300s copre il caso
+// reale senza falsi accoppiamenti (la ricerca prende comunque il play più
+// RECENTE della stessa traccia, quindi un play completo più vecchio non è
+// mai il candidato). Così il saldo netto è il peso dello skip (−1), come da
+// tabella, e il conteggio skip-vs-play riflette la realtà: saltare sempre
+// lo stesso brano lo sopprime.
+export const SKIP_ANNUL_WINDOW_MS = 300_000;
+
+export interface AnnulableEvent {
+  type?: string; ts?: number; videoId?: string; trackId?: number | null;
+  artist?: string; title?: string;
+}
+// Chiave di accoppiamento play↔skip: videoId se c'è, poi id libreria, poi
+// artista|titolo normalizzato (stesso brano anche se il videoId cambia).
+const annulKey = (e: AnnulableEvent): string =>
+  (e.videoId ? `v:${e.videoId}` : e.trackId != null && e.trackId > 0 ? `t:${e.trackId}` : '')
+  || (e.artist != null && e.title != null ? `k:${trackBaseKey(e.artist, e.title)}` : '');
+
+// Filtra una lista di eventi (ordinata per ts) togliendo i play annullati
+// dagli skip/hide successivi entro finestra. Stesso brano = stessa chiave
+// di accoppiamento. Uno skip annulla UN solo play (il più recente libero).
+export const annulPlaysForSkips = <T extends AnnulableEvent>(events: T[]): T[] => {
+  const out = events.map((e) => ({ e, dead: false }));
+  // play in attesa per chiave: indice in out, dal più vecchio
+  const open = new Map<string, number[]>();
+  const keys = out.map(({ e }) => {
+    const k = annulKey(e);
+    // Fallback incrociato: un play per videoId può essere annullato da uno
+    // skip per artista|titolo (o viceversa) — si indicizzano entrambe.
+    const alt = e.artist != null && e.title != null ? `k:${trackBaseKey(e.artist, e.title)}` : '';
+    return [k, alt].filter((x, i, arr) => x && arr.indexOf(x) === i);
+  });
+  const ordered = out.map((x, i) => ({ x, i })).sort((a, b) => (a.x.e.ts ?? 0) - (b.x.e.ts ?? 0));
+  for (const { x, i } of ordered) {
+    const e = x.e;
+    if (e.type === 'play') {
+      for (const k of keys[i]) {
+        const l = open.get(k) ?? [];
+        l.push(i); open.set(k, l);
+      }
+      continue;
+    }
+    if (e.type !== 'skip' && e.type !== 'hide') continue;
+    const t = e.ts ?? 0;
+    // Candidati: le chiavi dello skip, il play libero più recente in finestra
+    let best = -1;
+    for (const k of keys[i]) {
+      const l = open.get(k);
+      if (!l?.length) continue;
+      const top = l[l.length - 1];
+      const pts = out[top].e.ts ?? 0;
+      if (pts <= t && t - pts <= SKIP_ANNUL_WINDOW_MS && (best < 0 || pts > (out[best].e.ts ?? 0))) best = top;
+    }
+    if (best >= 0) {
+      out[best].dead = true;
+      for (const k of keys[best]) {
+        const l = (open.get(k) ?? []).filter((x) => x !== best);
+        if (l.length) open.set(k, l); else open.delete(k);
+      }
+    }
+  }
+  return out.filter((x) => !x.dead).map((x) => x.e);
+};
+
 // Soglia "artista bloccato" nelle scalette: UNO skip (-1) non basta a bandirlo —
 // serve un segnale più deciso (hide -2, unlike -3) o più segnali negativi che si
 // sommano nel tempo. Col decadimento (~90gg per i negativi) il blocco si estingue

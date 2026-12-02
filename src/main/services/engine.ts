@@ -11,14 +11,13 @@
 
 import { getDb } from '../db';
 import { bumpTaste, tasteProfile } from './library';
-import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT } from '../../shared/taste';
+import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT, AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, trackBaseKey, decayedWeight } from '../../shared/taste';
 import { charts } from './ytmusic';
 import { deezerChart, deezerArtistTop, itunesArtistGenre } from './sources';
 import { getSettings } from '../settings';
 import type { OnboardArtist } from '../../shared/types';
 
 const SESSION_MS = 30 * 60_000; // due play entro 30' = stessa sessione
-const HALF_LIFE_DAYS = 40;
 
 // Normalizzatore artisti = shared/taste.normText (unica fonte: stessa funzione
 // usata dal renderer — parità strutturale, non più copia a mano).
@@ -28,15 +27,21 @@ export const normArtist = normText;
 
 // Arricchisce l'ultimo evento inserito con ora/giorno e, se è un play,
 // aggiorna la co-occorrenza con il play precedente della stessa sessione.
+// Ora/giorno/finestra si calcolano sul ts DELL'EVENTO, non su quello della
+// scrittura: un ascolto drenato dal telefono dopo una settimana ha l'ora e la
+// sessione REALI (il play accoppiato è nello stesso batch con lo stesso ts
+// relativo — la finestra li trova, ma non inventa coppie tra giorni diversi).
 export function enrichEvent(eventId: number | bigint, type: string, artist: string | null, u: number): void {
   try {
     const db = getDb();
-    const d = new Date();
+    const row = db.prepare('SELECT ts FROM events WHERE id=?').get(eventId) as { ts: number } | undefined;
+    const ts = row?.ts ?? Date.now();
+    const d = new Date(ts);
     db.prepare('UPDATE events SET hour=?, dow=? WHERE id=?').run(d.getHours(), d.getDay(), eventId);
     if (type !== 'play' || !artist) return;
     const prev = db.prepare(
-      `SELECT artist FROM events WHERE user_id=? AND type='play' AND id<? AND ts>? AND artist IS NOT NULL
-       ORDER BY id DESC LIMIT 1`).get(u, eventId, Date.now() - SESSION_MS) as { artist: string } | undefined;
+      `SELECT artist FROM events WHERE user_id=? AND type='play' AND id<>? AND ts BETWEEN ? AND ? AND artist IS NOT NULL
+       ORDER BY ts DESC LIMIT 1`).get(u, eventId, ts - SESSION_MS, ts) as { artist: string } | undefined;
     if (!prev) return;
     const a = normArtist(prev.artist), b = normArtist(artist);
     if (!a || !b || a === b) return;
@@ -50,7 +55,7 @@ export function enrichEvent(eventId: number | bigint, type: string, artist: stri
 
 export interface ListenReport {
   trackId?: number; videoId?: string; artist: string; title?: string; thumbnail?: string;
-  playedS: number; durationS?: number;
+  playedS: number; durationS?: number; ts?: number;
 }
 
 // Regola: ≥85% (o ≥4 min) = 'complete' (+1.2 sull'artista, come un mezzo like).
@@ -61,13 +66,22 @@ export function recordListen(r: ListenReport, u: number): void {
   const type = listenClass(r.playedS, dur);
   if (!type) return;
   const db = getDb();
+  // ts originale del completamento (drain dal telefono): il decadimento e il
+  // contesto si ancorano a quando è avvenuto l'ascolto, non a quando il PC
+  // lo ha ricevuto. Stessa sanificazione di library.recordEvent.
+  const now = Date.now();
+  const ts = r.ts && Number.isFinite(r.ts) && r.ts > 0
+    ? Math.min(now, Math.max(now - 400 * 86_400_000, Math.round(r.ts)))
+    : now;
   const res = db.prepare(
     `INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id, played_s, duration_s)
      VALUES (?,?,?,?,?,?,?,?,?,?)`)
-    .run(r.trackId ?? null, r.artist, type, r.title ?? null, r.videoId ?? null, r.thumbnail ?? null, Date.now(), u,
+    .run(r.trackId ?? null, r.artist, type, r.title ?? null, r.videoId ?? null, r.thumbnail ?? null, ts, u,
       Math.round(r.playedS), dur ?? null);
   enrichEvent(res.lastInsertRowid, type, r.artist, u);
-  if (type === 'complete') bumpTaste('artist', r.artist, LISTEN_COMPLETE_WEIGHT, u);
+  // Come recordEvent: il completamento drenato dal telefono entra col valore
+  // decaduto alla data dell'ascolto, non ringiovanito al giorno del drain.
+  if (type === 'complete') bumpTaste('artist', r.artist, decayedWeight(LISTEN_COMPLETE_WEIGHT, ts), u);
 }
 
 // ---- Contesto orario: cosa ascolti di solito a quest'ora ----
@@ -117,6 +131,37 @@ export function artistRawNames(u: number): Map<string, string> {
   return m;
 }
 
+// ---- Export per il telefono: stessa verità del PC, non una ricostruzione ----
+
+// Coppie co-ascolto (chiavi norm, come artist_cooc) ordinate per forza: il
+// telefono le cacha e le fonde con le coppie del log pendente — la "stazione
+// per te" offline espande con la storia reale, non solo col periodo offline.
+export function exportCooc(u: number, limit = 400): [string, string, number][] {
+  try {
+    return (getDb().prepare(
+      `SELECT a, b, n FROM artist_cooc WHERE user_id=? ORDER BY n DESC LIMIT ?`)
+      .all(u, limit) as { a: string; b: string; n: number }[])
+      .map((r) => [r.a, r.b, r.n]);
+  } catch { return []; }
+}
+
+// Griglia oraria grezza [artistaNorm, ora, weekend(0/1), conteggio] su 120gg —
+// la stessa base della query contextBoosts. Il telefono applica il filtro
+// ±2h/feriale-festivo al momento della lettura: boostare "ora" col contesto
+// di quando la cache è stata scaricata sarebbe il bug del drain al contrario.
+export function exportContextGrid(u: number): [string, number, number, number][] {
+  try {
+    return (getDb().prepare(
+      `SELECT artist, hour, (CASE WHEN dow IN (0,6) THEN 1 ELSE 0 END) AS we, COUNT(*) AS n
+       FROM events
+       WHERE user_id=? AND type IN ('play','complete') AND artist IS NOT NULL AND hour IS NOT NULL
+         AND ts > ?
+       GROUP BY artist, hour, we`)
+      .all(u, Date.now() - 120 * 86_400_000) as { artist: string; hour: number; we: number; n: number }[])
+      .map((r) => [normArtist(r.artist), r.hour, r.we, r.n]);
+  } catch { return []; }
+}
+
 export function cooccurring(u: number, artist: string, limit = 6): string[] {
   const a = normArtist(artist);
   if (!a) return [];
@@ -130,11 +175,13 @@ export function cooccurring(u: number, artist: string, limit = 6): string[] {
 
 // ---- Affinità per brano: saldo con decadimento ----
 
-// key "artista|titolo" normalizzato → punteggio. Positivo = brano che ami,
-// negativo = che salti. Usato per ordinare preferiti/top e per l'assistente.
+// key "artista|titolo-BASE" (trackBaseKey condivisa) → punteggio. Positivo =
+// brano che ami, negativo = che salti. Usato per ordinare preferiti/top e per
+// l'assistente. Pesi e half-life: shared/taste (AFFINITY_WEIGHT — stessa
+// tabella del telefono). Chiave base: "Song" e "Song (Remastered)" sono lo
+// stesso amore — la chiave esatta spezzava il saldo tra versioni.
 export function trackAffinity(u: number): Map<string, number> {
   const out = new Map<string, number>();
-  const W: Record<string, number> = { play: 0.6, complete: 1.4, partial: 0.2, like: 3, skip: -1.5, hide: -3, unlike: -3, burn: 1.5, download: 1 };
   try {
     const rows = getDb().prepare(
       `SELECT artist, title, type, ts FROM events
@@ -142,11 +189,11 @@ export function trackAffinity(u: number): Map<string, number> {
       .all(u, Date.now() - 365 * 86_400_000) as { artist: string; title: string; type: string; ts: number }[];
     const now = Date.now();
     for (const r of rows) {
-      const w = W[r.type];
+      const w = AFFINITY_WEIGHT[r.type];
       if (!w) continue;
       const days = (now - r.ts) / 86_400_000;
-      const k = `${normArtist(r.artist)}|${normArtist(r.title)}`;
-      out.set(k, (out.get(k) ?? 0) + w * Math.pow(0.5, days / HALF_LIFE_DAYS));
+      const k = trackBaseKey(r.artist, r.title);
+      out.set(k, (out.get(k) ?? 0) + w * Math.pow(0.5, days / AFFINITY_HALF_LIFE_DAYS));
     }
   } catch { /* */ }
   return out;

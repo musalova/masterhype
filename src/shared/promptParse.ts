@@ -2,7 +2,7 @@
 // per CD"): parole italiane → vibe e tag Last.fm, connettori → nomi artista.
 // Estratto da recommend.ts — funzioni pure sul testo, niente stato.
 
-import { normText as norm } from '../../shared/taste';
+import { normText as norm } from './taste';
 
 // Parole italiane → vibe: usate per interpretare il prompt libero
 const VIBE_WORDS: [RegExp, string][] = [
@@ -83,3 +83,21 @@ export function parsePrompt(text: string): { vibe?: string; extraTags: string[];
   const exN = new Set(excluded.map(norm));
   return { vibe, extraTags: [...new Set(extraTags)], seeds: seeds.filter((s) => !exN.has(norm(s))), excluded };
 }
+
+// Tag Last.fm associati a ogni vibe: guidano il filtro/tilt dell'assistente
+// e delle stazioni generiche. UNICA fonte — la usano sia il motore del PC
+// (recommend.ts) sia l'assistente offline del telefono (offlineRec.ts), che
+// matcha questi tag sulla conoscenza di genere locale (iTunes/MusicBrainz/ID3).
+export const VIBE_TAGS: Record<string, string[]> = {
+  energico: ['energetic', 'workout', 'rock', 'dance', 'edm', 'pump up', 'hard rock', 'metal'],
+  chill: ['chill', 'relax', 'acoustic', 'ambient', 'lo-fi', 'mellow', 'chillout'],
+  viaggio: ['road trip', 'driving', 'rock', 'indie', 'sing along', 'classic rock', 'singer-songwriter'],
+  festa: ['party', 'dance', 'pop', 'edm', 'club', 'disco'],
+  anni90: ['90s', 'pop', 'dance', 'eurodance', 'rock', 'italodance'],
+  scoperte: [], // solo novità
+  allenamento: ['workout', 'energetic', 'edm', 'pump up', 'hip hop', 'hard rock'],
+  romantico: ['romantic', 'love songs', 'ballad', 'acoustic', 'soft rock', 'soul'],
+  sera: ['night', 'chill', 'jazz', 'downtempo', 'mellow', 'ambient', 'trip-hop'],
+  italiana: ['italian', 'italiana', 'cantautori', 'pop italiano', 'italian pop'],
+  estate: ['summer', 'pop', 'reggaeton', 'latin', 'tropical', 'dance'],
+};

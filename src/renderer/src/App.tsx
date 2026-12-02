@@ -234,12 +234,27 @@ export default function App() {
         await s.loadSettings();
         await s.loadLibrary();       // rilegge anche la tracklist CD condivisa
         await s.loadRemoteLikes();
+        // Gusti/negativi/affinità: la copia locale DEVE inglobare i segnali
+        // appena drenati. Senza questo refresh la vista offline del telefono
+        // regrediva allo snapshot pre-drain (code vuote + cache vecchia) —
+        // gli artisti amati nella settimana offline sparivano dalle scalette
+        // finché una schermata non chiamava taste() per caso.
+        if (dr?.sent) {
+          void api().library.taste().catch(() => {});
+          void api().library.negatives().catch(() => {});
+          void api().library.affinity().catch(() => {});
+        }
         void api().downloads.list().then((d) => useApp.setState({ downloads: d })).catch(() => {});
         // Download finiti mentre eravamo offline: completano il CD virtuale
         for (const vid of [...s.pendingCd]) {
           const lib = useApp.getState().library.find((x) => x.videoId === vid);
           if (lib) { s.pendingCd.delete(vid); s.addToCd(lib, true); }
         }
+        // Le copie scaricate sul telefono risalgono al PC (solo LAN): la
+        // musica raccolta lontano da casa diventa masterizzabile — è il
+        // ponte centrale del flusso telefono→CD. Dopo loadLibrary, così il
+        // test di presenza per videoId è fresco.
+        void import('./phoneCopySync').then((m) => m.syncPhoneCopies()).catch(() => {});
         if (!s.player.current) s.restorePlayerQueue(); // solo se non sta suonando
         s.toast('Sincronizzato col PC', 'info');
       });

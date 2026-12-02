@@ -8,8 +8,8 @@ import { mapLimit } from './util';
 import type { TrackRef, SuggestedTrack, AssistantRequest, AssistantResult, StationDef } from '../../shared/types';
 import { STATIONS } from '../../shared/types';
 import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle } from '../../shared/taste';
-import { parsePrompt } from './promptParse';
-export { parsePrompt };
+import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
+export { parsePrompt }; // re-export: i test e ipc lo importano da qui
 
 // ---- Ricerca ordinata sui gusti ----
 // I risultati di YouTube Music arrivano in ordine "globale". Ricalcoliamo:
@@ -346,22 +346,7 @@ function buildReason(c: Candidate, sources: string[], tags: string[]): string {
 }
 
 // ---- Assistente: compila una tracklist per CD ----
-
-const VIBE_TAGS: Record<string, string[]> = {
-  energico: ['energetic', 'workout', 'rock', 'dance', 'edm', 'pump up', 'hard rock', 'metal'],
-  chill: ['chill', 'relax', 'acoustic', 'ambient', 'lo-fi', 'mellow', 'chillout'],
-  viaggio: ['road trip', 'driving', 'rock', 'indie', 'sing along', 'classic rock', 'singer-songwriter'],
-  festa: ['party', 'dance', 'pop', 'edm', 'club', 'disco'],
-  anni90: ['90s', 'pop', 'dance', 'eurodance', 'rock', 'italodance'],
-  scoperte: [], // solo novità
-  allenamento: ['workout', 'energetic', 'edm', 'pump up', 'hip hop', 'hard rock'],
-  romantico: ['romantic', 'love songs', 'ballad', 'acoustic', 'soft rock', 'soul'],
-  sera: ['night', 'chill', 'jazz', 'downtempo', 'mellow', 'ambient', 'trip-hop'],
-  italiana: ['italian', 'italiana', 'cantautori', 'pop italiano', 'italian pop'],
-  estate: ['summer', 'pop', 'reggaeton', 'latin', 'tropical', 'dance'],
-};
-
-
+// VIBE_TAGS vive in shared/promptParse.ts — fonte unica PC+telefono.
 export async function assistant(u: number, req: AssistantRequest): Promise<AssistantResult> {
   const pool = await suggest(u, 80);
   const owned = listTracks(u).filter((t) => t.liked || t.playCount > 1);

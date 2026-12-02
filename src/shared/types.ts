@@ -400,6 +400,9 @@ export const IPC = {
   libraryListen: 'lib:listen',        // completamento ascolto (motore gusti v2)
   libraryTasteSeed: 'lib:tasteSeed',  // onboarding: semina il profilo con artisti scelti
   libraryNegative: 'lib:negative',    // brani da non riproporre (skip/hide > play): il telefono li cacha per le scalette offline
+  libraryAffinity: 'lib:affinity',    // saldi brano decaduti [baseKey, score][]: il telefono ordina preferiti/top come il PC anche offline
+  libraryCooc: 'lib:cooc',          // coppie co-ascolto [a,b,n][]: la stazione offline espande con la storia reale
+  libraryContextGrid: 'lib:ctxgrid', // griglia oraria grezza [artist,hour,we,n][]: contesto applicato all'ora di lettura
   libraryCover: 'lib:cover',          // copertina come data: URI (MediaImage.src non accetta media://)
   recOnboard: 'rec:onboard',          // artisti proposti per l'onboarding
   uxTrack: 'ux:track',                // uso funzioni (solo locale)

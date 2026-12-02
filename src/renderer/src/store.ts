@@ -145,7 +145,7 @@ interface AppState {
   loadRemoteLikes: () => Promise<void>;
   toggleLike: (t: TrackRef | LibraryTrack) => void;
   dislike: (t: TrackRef | LibraryTrack) => void;
-  recordRemote: (t: TrackRef | LibraryTrack, type: 'play' | 'skip' | 'hide') => void;
+  recordRemote: (t: TrackRef | LibraryTrack, type: 'play' | 'skip' | 'hide' | 'download') => void;
   // Completamento reale: secondi ascoltati del brano appena lasciato (motore gusti v2)
   recordListen: (t: TrackRef | LibraryTrack, playedS: number, durationS?: number) => void;
   restorePlayerQueue: () => void;
@@ -678,6 +678,14 @@ export const useApp = create<AppState>((set, get) => ({
     // scalette offline (localSkipKeys) copre anche gli skip storici, non
     // solo quelli fatti a PC spento. Fire-and-forget: il dato è un plus.
     void api().library.negatives().catch(() => {});
+    // Copia dei saldi affinità brano → mh-aff-cache: l'ordinamento offline di
+    // preferiti/top/mix usa la stessa graduatoria decaduta del PC.
+    void api().library.affinity().catch(() => {});
+    // Co-ascolti e contesto orario storici → mh-cooc-cache/mh-ctx-cache: la
+    // stazione per-te offline espande e boosta con la storia reale del PC,
+    // non solo col periodo offline.
+    void api().library.cooc().catch(() => {});
+    void api().library.contextGrid().catch(() => {});
     // cached() in remote.ts serve l'ultima copia vista se il PC è giù;
     // in standalone (mai pairato) arriva null — la base è vuota.
     const likes = await api().library.remoteLikes().catch(() => null);
@@ -717,7 +725,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (local) {
       const liked = !local.liked;
       // PC giù: il like resta in coda sul telefono e arriva al PC al ritorno
-      void api().library.like(local.id, liked).catch(() => queueLibLike(local.id, liked));
+      void api().library.like(local.id, liked).catch(() => queueLibLike(local.id, liked, { artist: local.artist, title: local.title }));
       set({ library: s.library.map((x) => (x.id === local.id ? { ...x, liked } : x)) });
       if (!liked) void api().library.likeRemote(t, false).catch(() => queueRemoteLike(t, false)); // pulisci anche eventuale like remoto
       return;
@@ -760,8 +768,10 @@ export const useApp = create<AppState>((set, get) => ({
     const cand = lib.id != null ? lib : get().library.find((x) => x.videoId === t.videoId);
     // Righe "solo telefono" NON esistono sul PC: library.play/skip su di loro
     // farebbe UPDATE su 0 righe senza evento (call "riuscita" → niente coda →
-    // ascolto perso). Vanno SEMPRE per il ramo evento-per-videoId.
-    const local = cand && !cand.phoneOnly ? cand : undefined;
+    // ascolto perso). Vanno SEMPRE per il ramo evento-per-videoId. Stessa
+    // regola per gli id sintetici negativi (phoneVidId): non esistono nella
+    // tabella tracks del PC nemmeno quando la riga non porta il flag.
+    const local = cand && !cand.phoneOnly && (cand.id ?? 0) > 0 ? cand : undefined;
     if (local && (type === 'play' || type === 'skip')) {
       // Anche i conteggi locali vanno in coda: la storia di ascolto non si perde
       if (type === 'play') void api().library.play(local.id).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'play' }));
@@ -1002,6 +1012,20 @@ export const useApp = create<AppState>((set, get) => ({
           ? [...s.library, { ...meta, phoneOnly: true }]
           : s.library,
       }));
+      // Il download sul telefono è il segnale positivo più forte che esista
+      // ("la voglio sempre con me") — pesa quanto il download sul PC (2.5).
+      // Prima non lo produceva NESSUNO: mesi di collezione offline erano
+      // invisibili ai gusti. Va per il ramo evento-per-videoId: gli id
+      // sintetici negativi non esistono nella tabella tracks del PC.
+      get().recordRemote(meta, 'download');
+      // Download fresco = intento fresco: la copia può risalire al PC anche
+      // se un upload precedente era già marcato — e se siamo in LAN col PC
+      // parte subito, così il brano è masterizzabile senza attendere il
+      // prossimo resync.
+      void import('./phoneCopySync').then((m) => {
+        m.unmarkPhoneCopySynced(t.videoId);
+        void m.syncPhoneCopies().catch(() => {});
+      }).catch(() => {});
       get().toast(`${t.title} sul telefono — ascoltabile offline`, 'ok');
     } catch (e) {
       const quota = e instanceof DOMException && e.name === 'QuotaExceededError';
