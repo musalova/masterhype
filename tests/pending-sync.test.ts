@@ -132,3 +132,43 @@ describe('drain: convergenza ordine', () => {
     expect(queue()).toEqual([]);
   });
 });
+
+describe('drain: writeback incrementale anti-crash', () => {
+  it('dopo 25 consegne gli item inviati sono già fuori dalla coda in storage', async () => {
+    // 60 eventi in coda: simula il telefono primario che torna a casa dopo
+    // giorni. Se l'app morisse a metà drain, gli item già consegnati NON
+    // devono essere ancora tutti in coda (altrimenti partirebbero doppi).
+    const evs = Array.from({ length: 60 }, (_, i) => ({
+      videoId: `v${i}`, artist: `A${i}`, title: `T${i}`, type: 'play', ts: 1000 + i,
+    }));
+    data.set('mh-pending-events:u1', JSON.stringify(evs));
+    let capturedAt26: number | null = null;
+    const origRemoteEvent = apiStub.library.remoteEvent;
+    let n = 0;
+    apiStub.library.remoteEvent = (e: { artist?: string }) => {
+      n++;
+      if (n === 26) {
+        // durante la 26ª consegna: i primi 25 devono essere già stati rimossi
+        capturedAt26 = (JSON.parse(data.get('mh-pending-events:u1') ?? '[]') as unknown[]).length;
+      }
+      h.apiCalls.push(`event:${e.artist}`);
+      return Promise.resolve();
+    };
+    const r = await drainPending();
+    apiStub.library.remoteEvent = origRemoteEvent;
+    expect(r.sent).toBe(60);
+    expect(capturedAt26).not.toBeNull();
+    expect(capturedAt26!).toBeLessThanOrEqual(35); // 60 - 25 già rimossi
+    // a drain completato la coda è comunque vuota
+    expect(JSON.parse(data.get('mh-pending-events:u1') ?? '[]')).toEqual([]);
+  });
+  it('code piccole: nessuna scrittura extra prima del writeback finale', async () => {
+    const evs = Array.from({ length: 5 }, (_, i) => ({
+      videoId: `v${i}`, artist: `A${i}`, title: `T${i}`, type: 'play', ts: 1000 + i,
+    }));
+    data.set('mh-pending-events:u1', JSON.stringify(evs));
+    const r = await drainPending();
+    expect(r.sent).toBe(5);
+    expect(JSON.parse(data.get('mh-pending-events:u1') ?? '[]')).toEqual([]);
+  });
+});

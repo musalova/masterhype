@@ -264,8 +264,8 @@ export const handlers: Record<string, Handler> = {
   [IPC.libraryRestore]: (_u: number, id: number) => { library.restoreTrack(id); notify(IPC.libraryChanged, null); },
   [IPC.libraryStats]: (u: number) => library.stats(u),
   [IPC.libraryLike]: (u: number, id: number, liked: boolean, ts?: number) => { library.setLiked(id, liked, u, ts); notify(IPC.libraryChanged, null); },
-  [IPC.libraryPlay]: (u: number, id: number) => library.markPlayed(id, u),
-  [IPC.librarySkip]: (u: number, id: number) => library.markSkipped(id, u),
+  [IPC.libraryPlay]: (u: number, id: number, eid?: string) => library.markPlayed(id, u, eid),
+  [IPC.librarySkip]: (u: number, id: number, eid?: string, playedS?: number) => library.markSkipped(id, u, eid, playedS),
   [IPC.libraryNegative]: (u: number) => library.negativeTracks(u),
   // Affinità per brano: top saldi decaduti, per l'ordinamento offline del telefono
   [IPC.libraryAffinity]: (u: number) => [...engine.trackAffinity(u).entries()]

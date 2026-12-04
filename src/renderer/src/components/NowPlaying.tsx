@@ -229,7 +229,6 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const npToggle = useApp((s) => s.toggle);
   const npPrev = useApp((s) => s.prev);
   const npNext = useApp((s) => s.next);
-  const npRecordRemote = useApp((s) => s.recordRemote);
   const buffering = useApp((s) => s.buffering);
   // Like/dislike del brano in riproduzione: la vista copre la PlayerBar, senza
   // questi il cuore e il "meno così" erano irraggiungibili (su mobile del tutto
@@ -505,12 +504,15 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
               className="p-2 text-white/75 hover:text-white transition-colors">
               <SkipBack size={21} />
             </button>
-            {/* Skip anche qui = segnale: stessa soglia della barra (<30s) */}
+            {/* Lo skip come segnale lo registra flushListen al cambio brano
+                (PlayerBar) per TUTTI i percorsi — registrare qui vorrebbe dire
+                contarlo due volte: un solo skip diventava 2 eventi e la soglia
+                negativeTracks (>=2) scattava con UN gesto solo. */}
             <button onClick={npToggle} aria-label={playing ? 'Pausa' : 'Riproduci'} title={playing ? 'Pausa' : 'Riproduci'}
               className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition-transform shadow-lg shadow-black/50">
               {buffering ? <Loader2 size={24} className="animate-spin" /> : playing ? <Pause size={24} /> : <Play size={24} className="ml-1" />}
             </button>
-            <button onClick={() => { if (time < 30) npRecordRemote(cur, 'skip'); npNext(); }}
+            <button onClick={() => npNext()}
               aria-label="Brano successivo" title="Brano successivo"
               className="p-2 text-white/75 hover:text-white transition-colors">
               <SkipForward size={21} />

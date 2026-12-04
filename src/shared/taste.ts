@@ -119,6 +119,40 @@ export const affinityOf = (evs: { type: string; ts: number }[], now = Date.now()
   return s;
 };
 
+// ---- Soppressione brani ("negativeTracks"): conteggio DECADUTO, unica regola ----
+// Prima versione: conteggi interi su TUTTA la storia — due skip di un anno fa
+// tenevano il brano sepolto per sempre anche a gusti cambiati, e la soglia non
+// scattava mai comunque (ogni skip era inseparabile dal suo play). Ora ogni
+// skip/hide/play pesa 1 alla nascita e decade con half-life 90gg — la stessa
+// dei pesi gusto negativi: la memoria del rifiuto è lunga ma non eterna.
+// Verdetto: il brano è sepolto se il peso skip supera una soglia minima
+// (un solo skip fresco = 1.0 NON basta: è rumore) E supera il peso dei play.
+// Conseguenze volute:
+//   · 2 skip freschi (2.0) seppelliscono ~37gg; 3 skip ~90gg; 5 skip ~7 mesi —
+//     la pena scala con l'evidenza e il perdono arriva da solo col tempo;
+//   · riascoltare il brano accumula peso play che controbilancia: il perdono
+//     arriva anche per contro-prova, non solo per attesa;
+//   · skip e play decadono allo STESSO ritmo: il rapporto è stabile nel tempo,
+//     il perdono temporale viene dalla soglia assoluta, non dalla ratio.
+export const NEG_HALF_LIFE_DAYS = 90;
+export const NEG_SKIP_FLOOR = 1.5;
+export const negUnitWeight = (ts: number, now = Date.now()): number =>
+  Math.pow(0.5, Math.max(0, (now - ts) / 86_400_000) / NEG_HALF_LIFE_DAYS);
+export const negBuried = (sk: number, pl: number): boolean => sk >= NEG_SKIP_FLOOR && sk > pl;
+
+// Macchina a stati (w,t) del conteggio decaduto — gemella di foldTasteSignals
+// ma con half-life unica e delta unitario: serve alla compattazione locale
+// (localAgg) per piegare una fetta di eventi e riprendere dopo con il
+// risultato IDENTICO del fold unico. Eventi fuori ordine non ri-decadono
+// all'indietro (clamp a 0 giorni, come foldTasteSignals).
+export interface NegCount { w: number; t: number }
+export const negCountStep = (c: NegCount, ts: number): void => {
+  c.w = c.w * Math.pow(0.5, Math.max(0, (ts - c.t) / 86_400_000) / NEG_HALF_LIFE_DAYS) + 1;
+  c.t = Math.max(c.t, ts);
+};
+export const negCountAt = (c: NegCount, now = Date.now()): number =>
+  c.w * Math.pow(0.5, Math.max(0, (now - c.t) / 86_400_000) / NEG_HALF_LIFE_DAYS);
+
 // ---- Annullamento play→skip: la stessa regola su PC e telefono ----
 // Il renderer registra SEMPRE il play all'avvio e, se si salta entro 30s,
 // anche lo skip. Senza annullamento il saldo dei due pesi (+1/−1) era ZERO:

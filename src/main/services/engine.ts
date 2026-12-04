@@ -35,7 +35,11 @@ export function enrichEvent(eventId: number | bigint, type: string, artist: stri
   try {
     const db = getDb();
     const row = db.prepare('SELECT ts FROM events WHERE id=?').get(eventId) as { ts: number } | undefined;
-    const ts = row?.ts ?? Date.now();
+    // Riga sparita = play annullato da uno skip prima che questo enrich
+    // (asincrono) girasse: senza il ritorno anticipato il fallback a now
+    // creava una co-occorrenza FANTASMA per un evento che non esiste più.
+    if (!row) return;
+    const ts = row.ts;
     const d = new Date(ts);
     db.prepare('UPDATE events SET hour=?, dow=? WHERE id=?').run(d.getHours(), d.getDay(), eventId);
     if (type !== 'play' || !artist) return;
@@ -55,7 +59,7 @@ export function enrichEvent(eventId: number | bigint, type: string, artist: stri
 
 export interface ListenReport {
   trackId?: number; videoId?: string; artist: string; title?: string; thumbnail?: string;
-  playedS: number; durationS?: number; ts?: number;
+  playedS: number; durationS?: number; ts?: number; eid?: string;
 }
 
 // Regola: ≥85% (o ≥4 min) = 'complete' (+1.2 sull'artista, come un mezzo like).
@@ -73,11 +77,18 @@ export function recordListen(r: ListenReport, u: number): void {
   const ts = r.ts && Number.isFinite(r.ts) && r.ts > 0
     ? Math.min(now, Math.max(now - 400 * 86_400_000, Math.round(r.ts)))
     : now;
+  // Dedup at-least-once come recordEvent: un completamento riconsegnato non
+  // pesa due volte (né in affinità né nel +1.2 del gusto).
+  if (r.eid && db.prepare('SELECT 1 FROM events WHERE user_id=? AND eid=? LIMIT 1').get(u, r.eid)) return;
+  const keyId = r.videoId ?? (r.trackId != null && r.trackId > 0 ? `#${r.trackId}` : null);
+  if (!r.eid && keyId != null && db.prepare(
+    `SELECT 1 FROM events WHERE user_id=? AND type=? AND ts=? AND COALESCE(video_id, '#' || track_id) = ? LIMIT 1`)
+    .get(u, type, ts, keyId)) return;
   const res = db.prepare(
-    `INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id, played_s, duration_s)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    `INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id, played_s, duration_s, eid)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
     .run(r.trackId ?? null, r.artist, type, r.title ?? null, r.videoId ?? null, r.thumbnail ?? null, ts, u,
-      Math.round(r.playedS), dur ?? null);
+      Math.round(r.playedS), dur ?? null, r.eid ?? null);
   enrichEvent(res.lastInsertRowid, type, r.artist, u);
   // Come recordEvent: il completamento drenato dal telefono entra col valore
   // decaduto alla data dell'ascolto, non ringiovanito al giorno del drain.

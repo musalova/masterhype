@@ -83,20 +83,35 @@
   `listenTasteWeight`), decadimento (`decayedWeight`, half-life 45gg pos/90gg
   neg), replay dei segnali (`foldTasteSignals` = semantica esatta di bumpTaste:
   decade-poi-somma, ri-ancora), tabella affinità brano (`AFFINITY_WEIGHT`/
-  `affinityOf`, half-life 40gg) e annullamento play→skip (`annulPlaysForSkips`,
-  finestra `SKIP_ANNUL_WINDOW_MS`). Importato da main (engine/library/recommend/
+  `affinityOf`, half-life 40gg), annullamento play→skip (`annulPlaysForSkips`,
+  finestra `SKIP_ANNUL_WINDOW_MS`) e conteggio negativi decaduto
+  (`negUnitWeight`/`negBuried`/`NEG_SKIP_FLOOR`/`NEG_HALF_LIFE_DAYS` +
+  macchina a stati `negCountStep`/`negCountAt` per la compattazione).
+  Importato da main (engine/library/recommend/
   telemetry) E renderer (localData/offlineRec/store) + ytparse: la parità
   PC↔telefono è strutturale. MAI ricopiare una regex di normalizzazione o una
   costante di peso/decadimento altrove — i test golden in
   `tests/taste-parity.test.ts` + `tests/taste-fold.test.ts` bloccano derive su
   entrambi i lati.
   **Invariante skip→play (NON regredire)**: il renderer registra SEMPRE il
-  play all'avvio e lo skip se <30s — senza annullamento il saldo netto di uno
+  play alla prova di audio (≥1s suonati) e lo skip in flushListen se il brano
+  è abbandonato <50% — senza annullamento il saldo netto di uno
   skip era ZERO e `negativeTracks` (skips>plays) non scattava MAI. Il PC
-  cancella il play accoppiato dentro recordEvent (stessa transazione,
-  compensando il peso già applicato a artista/tag/genere e il play_count); il
+  cancella il play accoppiato dentro recordEvent (compensando il peso
+  DECADUTO al ts del play già applicato a artista/tag/genere, revertando il
+  play_count e decrementando le co-occorrenze mediate dal play cancellato —
+  sia la coppia col predecessore sia quella col successore); il
   telefono applica `annulPlaysForSkips` al log pendente prima di gusti,
   conteggi negativi e co-ascolti. Uno skip manuale vale −1 NETTO.
+  **Finestra adattiva**: lo skip porta `playedS` (secondi suonati) end-to-end
+  (flushListen → store.recordRemote meta → coda/drain/live →
+  markSkipped/recordRemoteEvent → annulPairedPlay) e la finestra diventa
+  `max(300s, playedS+30s)` — gli skip a metà di brani lunghi (>10min)
+  annullano il play anche oltre i 300s fissi. L'hide da menu non porta
+  playedS (resta la finestra fissa: caso limite accettato, saldo −1 invece
+  di −2 solo su tracce >5min). skipGuard (consume-once, 10s) sopprime lo
+  skip di abbandono sul brano appena nascosto/dislikato: il gesto vale −2,
+  non −3.
   **Invariante timestamp (NON regredire)**: gli eventi/listen/like accodati
   offline portano il `ts` del gesto e il drain lo CONSERVA fino a
   recordEvent/recordListen/likeRemote — prima veniva strippato e tutto si
@@ -117,8 +132,10 @@
   coda; ogni passo idempotente+transazionale. Manutenzione a ogni boot:
   `wal_checkpoint(TRUNCATE)` sempre, pruning 1×/giorno (marcatore
   `prefs 'sys:last-prune'`): `events` tipo play/partial/complete >18 mesi potati
-  — TRANNE i play di brani con skip/hide storici (negativeTracks confronta
-  skip vs play su tutta la storia); segnali espliciti (like/skip/hide/download/
+  — NESSUNA eccezione per negativeTracks: il conteggio è decaduto (half-life
+  90gg, contributo <0.01 oltre ~598gg ignorato) e a 18 mesi un evento pesa
+  ~0.015 contro una soglia di 1.5 — conservarli non cambierebbe alcun esito;
+  segnali espliciti (like/skip/hide/download/
   burn/unlike) mai potati = memoria gusti; `artist_cooc`/`usage` potati a 18 mesi
   dallo ts; `devices` con `user_id` NULL e `COALESCE(last_seen,created_at)`
   >30gg potati (pairing abbandonati: l'orfano non resta valido per
@@ -133,6 +150,19 @@
   delta di segnali offline datati decadono fino al LORO ts, non al drain.
   `negativeTracks` conta su TITOLO BASE (trackBaseKey) — gli skip di "Song" e
   "Song (Live)" si sommano: una versione alternativa non azzera il contatore.
+  **Conteggio DECADUTO (invariante, NON regredire)**: ogni skip/hide/play pesa
+  `negUnitWeight(ts)` = 2^(−età/90gg) — sepolto se `sk ≥ NEG_SKIP_FLOOR (1.5)`
+  E `sk > pl` (`negBuried`). Perdono nel tempo (i rifiuti vecchi sbiadiscono:
+  due skip di un anno fa non tengono più il brano sepolto per sempre) E per
+  contro-prova (i play contano quanto gli skip dello stesso periodo). La
+  stessa identica regola vale sul telefono (localData.localSkipKeys: cache PC
+  + compattato localAgg + coda live) e dentro la compattazione (macchina a
+  stati negCountStep/negCountAt: piegare una fetta e riprendere dopo dà il
+  fold unico esatto). Prima erano interi all-time: la soglia non perdonava mai.
+  Nota: la cache PC `mh-neg-cache` porta le chiavi sepolte allo snapshot — il
+  telefono le onora così come sono finché non risincronizza (approssimazione
+  accettata: un brano appena perdonato dal PC resta sepolto offline fino al
+  prossimo contatto).
   I play offline drenati incrementano `play_count` come quelli locali. Sommare il delta
   al grezzo e resettare il ts resuscita al 100% il peso storico non decaduto —
   bug risolto, NON reintrodurlo (regressione in tests/taste-decay.test.ts).
@@ -440,6 +470,21 @@
   204/205/304 richiedono body null nella Response. Inoltre va SEMPRE rimosso
   `accept-encoding` dagli header inoltrati (youtubei.js dichiara gzip ma lo stack nativo
   non decomprime header espliciti — senza header OkHttp fa gzip trasparente da sé).
+- **Segnali di riproduzione — invarianti (NON regredire, il telefono è il
+  device di ascolto principale)**:
+  · l'evento `play` nasce alla PROVA DI AUDIO REALE (≥1s suonati, in
+    PlayerBar) — MAI all'intento in store.play: uno stream che fallisce in 4G
+    non produce più +1 fantasma, e gli artisti difficili da streammare non
+    risultano sopravvalutati;
+  · lo `skip` lo registra SOLO `flushListen` al cambio brano (abbandono <50%
+    durata) per TUTTI i percorsi — MAI nei bottoni: il bottone di NowPlaying
+    lo registrava anche lui → UN gesto = 2 skip = −2 sull'artista e soglia
+    negativeTracks (≥2) scavalcata con un solo skip;
+  · un `hide`/dislike appena registrato sopprime lo skip di abbandono sullo
+    stesso brano (`skipGuard.ts`, consuma-una-volta, scadenza 10s): il gesto
+    vale −2, non −3;
+  · regressioni coperte da `tests/playback-signals.test.ts` (unitari + scan
+    strutturale dei sorgenti).
 - Code offline (`pendingSync.ts`): like lib/remoti + eventi play/skip/hide +
   searchPick + listen(≥30s) + ops playlist (create/remove/rename/add/removeTrack/
   move + `createWith` composta per "salva scaletta") + `mh-pending-dl` (download
@@ -449,6 +494,15 @@
   dati (trigger in App.tsx su onReconnected). `drainOne` fa merge anti-race (item
   accodati DURANTE il drain sopravvivono), salta id non risolvibili e droppa dopo
   3 tentativi (`__tries`) — ma il drop NON è più silenzioso: `drainPending`
+  **Writeback incrementale ogni 25 consegne**: le code del telefono primario
+  sono grandi e un drain lungo può essere interrotto (swipe-away/crash) —
+  senza, gli item già consegnati ripartivano duplicati al drain successivo.
+  **Dedup server-side (events.eid)**: il client genera una chiave uuid
+  ALL'INTENTO del segnale (recordRemote/recordListen) — la chiamata live e
+  l'eventuale copia in coda portano la STESSA chiave, quindi anche una
+  risposta persa dopo il processing non duplica mai. Senza eid (item legacy)
+  vale la firma esatta tipo+videoId+ts al millisecondo. recordEvent ritorna
+  boolean: play_count si incrementa SOLO se l'insert è avvenuto davvero
   ritorna `{sent, dropped, resurrected}` e il toast al reconnect dichiara le
   modifiche perse. `DeadOp` = drop immediato per errori definitivi. Playlist
   LOCAL-FIRST: le playlist create offline hanno id temporaneo NEGATIVO
@@ -505,9 +559,11 @@
   mergeTaste replaya i segnali pendenti sopra lo snapshot con la stessa
   semantica di bumpTaste (foldTasteSignals: decade dall'ancora poi somma) →
   i gusti invecchiano e i blocchi si estinguono in ~90gg anche a PC spento
-  per mesi; `localSkipKeys` usa la REGOLA del PC (≥2 skip/hide netti > play,
-  conteggio su titolo base — un solo skip è rumore, gli unlike NON entrano:
-  pesano sull'artista); `localAffinity` ordina preferiti/top/mix per saldo
+  per mesi; `localSkipKeys` usa la REGOLA del PC (conteggi DECADUTI
+  negUnitWeight/negBuried: sk ≥ 1.5 E sk > pl, su titolo base — un solo skip
+  fresco è sotto soglia, gli unlike NON entrano: pesano sull'artista; skip
+  vecchi sbiadiscono anche in coda/compattato — perdono temporale in parità);
+  `localAffinity` ordina preferiti/top/mix per saldo
   brano decaduto (cache PC `mh-aff-cache` dal canale `lib:affinity` + segnali
   pendenti) — mai più playCount grezzo; `localContextBoosts` fonde la griglia
   oraria storica del PC (`lib:ctxgrid` → `mh-ctx-cache`, grezza [artist,hour,
@@ -1159,12 +1215,20 @@ distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
   all'ora della riconnessione) e creava co-occorrenze spurie tra sessioni
   distanti. MAI reintrodurre destructuring che scarta `ts` nel drain.
 - **Annullamento play→skip** (`annulPlaysForSkips` in shared/taste.ts,
-  `annulPairedPlay` in library.ts, finestra `SKIP_ANNUL_WINDOW_MS = 300s`):
+  `annulPairedPlay` in library.ts, finestra base `SKIP_ANNUL_WINDOW_MS = 300s`
+  estesa a `max(300s, playedS+30s)` dal `playedS` che lo skip porta con sé):
   lo skip cancella il play più recente della stessa traccia nella finestra —
   altrimenti il saldo +1/−1 è zero e lo skip non è un segnale. La finestra
-  copre gli skip a metà brano (fino a ~150s su canzoni di 3-5min); il
-  candidato è SEMPRE il play più recente, quindi play completati più vecchi
-  non vengono mai toccati.
+  adattiva copre anche gli skip a metà di brani lunghi (>10min, prima fuori
+  portata); il candidato è SEMPRE il play più recente, quindi play completati
+  più vecchi non vengono mai toccati. La compensazione sul profilo è quella
+  DECADUTA al ts del play (`-decayedWeight(signalWeight('play'), row.ts)`:
+  la coppia si annulla esattamente, niente sconto extra su play datati), il
+  `play_count` del file viene revertito (le "più ascoltate" non contano gli
+  skip) e le co-occorrenze mediate dal play cancellato sono decrementate
+  (coppia col predecessore e col successore nella sessione — niente forza
+  fantasma sull'artista saltato). Idempotente: il secondo skip non trova il
+  play → niente doppia compensazione.
 - **Skip rilevato nel flush centralizzato** (PlayerBar.flushListen): lo skip
   si registra quando il brano viene abbandonato prima del 50% (ratio
   played/dur, fallback played<30s se durata ignota) per TUTTI i percorsi —
@@ -1218,3 +1282,41 @@ distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
 - **Stazione per-te offline**: tasteOrder (peso artista × boost contestuale
   ×1+0.6·ctx, affinità brano decaduta) + interleaveExplore con co-ascolti
   locali ogni ~4 posizioni — mai più shuffle cieco.
+
+## Passaggio telefono-device-principale (dicembre 2026) — vincoli da non regredire
+
+- **localAgg.ts — memoria compattata permanente**: in modalità senza PC le
+  code pendingSync non drenano MAI e i cap (1500 eventi/800 listen) bastano
+  per 3-8 settimane di uso intenso: l'eviction cancellava la storia più
+  vecchia nel nulla. Ora gli espulsi si COMPATTANO in `mh-local-agg:u<id>`
+  (pesi gusto artista/genere, saldi affinità, conteggi skip/play, contesto
+  orario, co-ascolti) con matematica ESATTA: il fold gusto è una macchina a
+  stati (w,t) — compattare una fetta e riprendere dopo = fold unico; affinità
+  idem (half-life unica 40gg); negativi con la macchina a stati decaduta
+  (negCountStep/negCountAt, half-life 90gg — compattare non congela i
+  conteggi: il perdono temporale funziona anche dentro l'aggregato);
+  ctx/cooc con decadimento continuo (60/120gg, approssimazione documentata
+  della finestra PC).
+  **Nessun doppio conteggio per costruzione**: ogni evento sta in UN solo
+  posto — coda (drena al PC), aggregato (espulso: il PC non lo vedrà mai) o
+  PC (drenato). L'aggregato migra `:u1→:u<id>` al pairing come le altre
+  chiavi namespacizzate. I read path di localData (localTaste/mergeTaste/
+  localAffinity/localSkipKeys/localContextBoosts/localCooc) lo fondono
+  sempre: MAI leggerli senza — in standalone puro è l'unica storia lunga.
+- **Isteresi di eviction** (`EVICT_SLACK=200` in pendingSync): si compatta
+  una fetta intera superando CAP+SLACK, non 1-2 voci a play — la riscrittura
+  dell'aggregato resta rara. L'eviction per valore (play sacrificati prima)
+  resta: per l'utente accoppiato i segnali forti devono restare in coda fino
+  al drain del PC; per lo standalone cambia solo l'ordine di compattazione.
+- **tasteReset azzera ANCHE l'aggregato** (clearLocalAgg, sia quando la op
+  viene accodata sia quando il reset riesce online in Settings.tsx): resetAt
+  blinda le compattazioni successive — un segnale pre-reset non risorge mai.
+- **mh-aff-cache ora decade** dall'ancora `at` (half-life 40gg): prima i
+  saldi cachati restavano congelati nel tempo — divergenza risolta, non
+  reintrodurla.
+- **Onboarding standalone**: le proposte da classifiche dirette YouTube
+  passano per junkArtist (i canali-compilation non sono seed validi) — il PC
+  ha il filtro curato/iTunes, il telefono no, ma la blacklist è condivisa.
+- Test: `tests/local-agg.test.ts` — esattezza del fold incrementale,
+  sopravvivenza di gusti/negativi/affinità al cap, wipe su reset, annullamento
+  play→skip dentro la compattazione.

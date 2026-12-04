@@ -12,6 +12,7 @@ import {
 import type { Screen } from './storePersist';
 export type { Screen };
 import { queueRemoteLike, queueLibLike, queueEvent, queueSearchPick, queueListen, queueDownload, pendingLikesMap, pendingLikeEntries } from './pendingSync';
+import { markStrongSignal } from './skipGuard';
 import { cachedAuto, cacheAuto, offlineStation, offlineRadio } from './offlineRec';
 import { applyPendingLibOps } from './localData';
 import { phoneReconcile, phoneIndex, phoneIndexPut, phoneIndexDel, phonePut, phoneDel, phoneInvalidate, phoneVidId, phoneMigrateId, phoneEvictOldest, phoneFreeMB } from './phoneLocal';
@@ -145,7 +146,7 @@ interface AppState {
   loadRemoteLikes: () => Promise<void>;
   toggleLike: (t: TrackRef | LibraryTrack) => void;
   dislike: (t: TrackRef | LibraryTrack) => void;
-  recordRemote: (t: TrackRef | LibraryTrack, type: 'play' | 'skip' | 'hide' | 'download') => void;
+  recordRemote: (t: TrackRef | LibraryTrack, type: 'play' | 'skip' | 'hide' | 'download', meta?: { playedS?: number }) => void;
   // Completamento reale: secondi ascoltati del brano appena lasciato (motore gusti v2)
   recordListen: (t: TrackRef | LibraryTrack, playedS: number, durationS?: number) => void;
   restorePlayerQueue: () => void;
@@ -350,7 +351,6 @@ export const useApp = create<AppState>((set, get) => ({
     // una singola riga ereditava il ctx di un'altra stazione o nessuno, e la
     // continuazione radio a fine coda derivava fuori tema.
     set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current, playing: true, radio: radio ?? s.player.radio, stationCtx: radio === true ? (selCtx(s.stationSel) ?? s.player.stationCtx) : undefined } }));
-    get().recordRemote(current, 'play');
     // Apprendimento ricerca: se il brano viene dai risultati dell'ultima query,
     // ricorda la scelta → alla prossima ricerca uguale arriva in cima.
     // Offline: la scelta va in coda come gli altri segnali — non si perde.
@@ -547,7 +547,6 @@ export const useApp = create<AppState>((set, get) => ({
       if (drop > 0) { q = q.slice(drop); i -= drop; }
       const nextT = q[i];
       set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current: nextT, playing: true } }));
-      get().recordRemote(nextT, 'play');
       // buffering resta true: lo spegne PlayerBar quando il nuovo stream è pronto
     } catch {
       set((s) => ({ player: { ...s.player, playing: false }, buffering: false }));
@@ -571,7 +570,6 @@ export const useApp = create<AppState>((set, get) => ({
     if (!tracks?.length) { get().toast('Stazione vuota, riprova tra poco', 'err'); return; }
     newQueueContext();
     set((s) => ({ player: { ...s.player, queue: tracks, queueIndex: 0, current: tracks[0], playing: true, radio: true, stationCtx: `station:${stationId}` } }));
-    get().recordRemote(tracks[0], 'play');
   },
 
   // Radio on-the-fly da artista o genere: "Radio di Vasco", "Radio italian rock"
@@ -587,7 +585,6 @@ export const useApp = create<AppState>((set, get) => ({
     if (!tracks?.length) { get().toast('Radio non disponibile ora', 'err'); return; }
     newQueueContext();
     set((s) => ({ player: { ...s.player, queue: tracks, queueIndex: 0, current: tracks[0], playing: true, radio: true, stationCtx: `radio:${kind}:${value}` } }));
-    get().recordRemote(tracks[0], 'play');
     get().toast(kind === 'artist' ? `Radio di ${value}` : `Radio ${value}`, 'ok');
   },
 
@@ -614,7 +611,6 @@ export const useApp = create<AppState>((set, get) => ({
     if (!tracks.length) { get().toast('Stazione vuota, riprova tra poco', 'err'); return; }
     newQueueContext();
     set((s) => ({ player: { ...s.player, queue: tracks as PlayerState['queue'], queueIndex: 0, current: tracks[0] as PlayerState['current'], playing: true, radio: true, stationCtx: selCtx(s.stationSel) } }));
-    get().recordRemote(tracks[0], 'play');
   },
 
   remoteLiked: {},
@@ -752,6 +748,9 @@ export const useApp = create<AppState>((set, get) => ({
   dislike: (t) => {
     const s = get();
     get().recordRemote(t, 'hide');
+    // Il cambio traccia che segue non deve contare ANCHE uno skip di
+    // abbandono sopra l'hide: il gesto vale −2, non −3 (vedi skipGuard).
+    markStrongSignal(t.videoId);
     // il dislike vince sul like, remoto o locale che sia
     const lib = t as LibraryTrack;
     const local = lib.id != null ? lib : s.library.find((x) => x.videoId === t.videoId);
@@ -763,7 +762,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   // Eventi di ascolto: locale per id (play_count + evento con metadati),
   // remoto con metadati (nutre gusti, "recenti" e negativi per-brano)
-  recordRemote: (t, type) => {
+  recordRemote: (t, type, meta) => {
     const lib = t as LibraryTrack;
     const cand = lib.id != null ? lib : get().library.find((x) => x.videoId === t.videoId);
     // Righe "solo telefono" NON esistono sul PC: library.play/skip su di loro
@@ -772,13 +771,19 @@ export const useApp = create<AppState>((set, get) => ({
     // regola per gli id sintetici negativi (phoneVidId): non esistono nella
     // tabella tracks del PC nemmeno quando la riga non porta il flag.
     const local = cand && !cand.phoneOnly && (cand.id ?? 0) > 0 ? cand : undefined;
+    // Chiave di idempotenza generata QUI, all'intento: la chiamata live E
+    // l'eventuale copia in coda portano la STESSA chiave — se la risposta si
+    // perde dopo che il PC ha processato, la riconsegna dal drain è ignorata
+    // (dedupe server-side su events.eid). At-least-once senza duplicati.
+    const eid = crypto.randomUUID();
+    const playedS = meta?.playedS;
     if (local && (type === 'play' || type === 'skip')) {
       // Anche i conteggi locali vanno in coda: la storia di ascolto non si perde
-      if (type === 'play') void api().library.play(local.id).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'play' }));
-      else void api().library.skip(local.id).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'skip' }));
+      if (type === 'play') void api().library.play(local.id, eid).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'play', eid }));
+      else void api().library.skip(local.id, eid, playedS).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'skip', eid, playedS }));
       return;
     }
-    const e = { trackId: local?.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type };
+    const e = { trackId: local?.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type, eid, playedS };
     void api().library.remoteEvent(e).catch(() => queueEvent(e));
   },
 
@@ -787,7 +792,7 @@ export const useApp = create<AppState>((set, get) => ({
     const lib = t as LibraryTrack;
     const cand = lib.id != null ? lib : get().library.find((x) => x.videoId === t.videoId);
     const local = cand && !cand.phoneOnly ? cand : undefined;
-    const r = { trackId: local?.id, videoId: t.videoId, artist: t.artist, title: t.title, thumbnail: t.thumbnail, playedS, durationS: durationS ?? t.durationS };
+    const r = { trackId: local && (local.id ?? 0) > 0 ? local.id : undefined, videoId: t.videoId, artist: t.artist, title: t.title, thumbnail: t.thumbnail, playedS, durationS: durationS ?? t.durationS, eid: crypto.randomUUID() };
     void api().library.listen(r).catch(() => queueListen(r)); // offline: in coda, arriva al ritorno
   },
 

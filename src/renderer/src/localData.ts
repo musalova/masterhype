@@ -2,12 +2,14 @@ import type { AppStats, LibraryTrack, Playlist, TrackRef } from '../../shared/ty
 import {
   signalWeight, listenTasteWeight, listenClass, trackBaseKey, SEED_WEIGHT,
   decayedWeight, foldTasteSignals, annulPlaysForSkips, normText,
-  AFFINITY_WEIGHT, affinityOf, TAG_SPILL,
+  AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, affinityOf, TAG_SPILL,
+  negUnitWeight, negBuried,
 } from '../../shared/taste';
 import type { TasteSignal } from '../../shared/taste';
 import { myUserId } from './remote';
 import { phoneIndex, phoneVidId } from './phoneLocal';
 import { spillGenreOf, harvestLibGenres, primeSpillGenre } from './spillGenres';
+import { aggTasteBase, aggAffinityRows, aggNegCounts, aggCtxRows, aggCoocRows } from './localAgg';
 import type { PendingPlOp } from './pendingSync';
 
 // Dati "locali" del telefono quando il PC non c'è (spento o modalità senza PC):
@@ -253,12 +255,25 @@ export function localTaste(kind?: string, signalsOnly = false): TasteRow[] {
   const u = myUserId();
   const artistSigs = collectArtistSignals(u, !signalsOnly);
   const now = Date.now();
-  const artists: TasteRow[] = [...artistSigs.entries()]
-    .map(([value, sigs]) => ({ kind: 'artist', value, weight: foldTasteSignals(0, 0, sigs, now) }))
+  // L'aggregato compattato (localAgg) è la continuazione esatta della storia
+  // espulsa dalle code: il fold riparte dal suo stato (w,t) invece che da
+  // zero — mesi di standalone non si dimenticano al cap.
+  const aggA = aggTasteBase('artist');
+  const aKeys = new Set([...artistSigs.keys(), ...aggA.keys()]);
+  const artists: TasteRow[] = [...aKeys]
+    .map((value) => {
+      const base = aggA.get(value);
+      return { kind: 'artist', value, weight: foldTasteSignals(base?.w ?? 0, base?.t ?? 0, artistSigs.get(value) ?? [], now) };
+    })
     .filter((r) => r.weight !== 0);
   const genreSigs = collectGenreSignals(artistSigs);
-  const genres: TasteRow[] = [...genreSigs.entries()]
-    .map(([value, sigs]) => ({ kind: 'genre', value, weight: foldTasteSignals(0, 0, sigs, now) }));
+  const aggG = aggTasteBase('genre');
+  const gKeys = new Set([...genreSigs.keys(), ...aggG.keys()]);
+  const genres: TasteRow[] = [...gKeys]
+    .map((value) => {
+      const base = aggG.get(value);
+      return { kind: 'genre', value, weight: foldTasteSignals(base?.w ?? 0, base?.t ?? 0, genreSigs.get(value) ?? [], now) };
+    });
   // In modalità senza PC i generi ID3 della libreria nota fanno da contesto
   // minimo anche senza segnali (pari merito col fallback ID3 del PC): quota
   // piccola, fresca solo se la libreria è recente.
@@ -291,6 +306,18 @@ export function mergeTaste(base: (TasteRow & { at?: number })[] | null | undefin
   const u = myUserId();
   const artistSigs = collectArtistSignals(u, false);
   const genreSigs = collectGenreSignals(artistSigs);
+  // L'aggregato compattato copre i segnali espulsi dalle code SENZA mai
+  // raggiungere il PC: nessuna sovrapposizione con le righe base (drainati)
+  // né con la coda live (non ancora espulsi). Su chiave presente nel base PC
+  // il contributo si somma decaduto a ora — approssimazione del fold unico,
+  // corretta in segno e ordine di grandezza (caso raro: stessa chiave in
+  // entrambe le storie). Su chiave nuova è la continuazione ESATTA.
+  const aggA = aggTasteBase('artist');
+  const aggG = aggTasteBase('genre');
+  const aggContrib = (kind2: string, value: string): number => {
+    const e = (kind2 === 'artist' ? aggA : aggG).get(value);
+    return e ? decayedWeight(e.w, e.t, now) : 0;
+  };
   const m = new Map<string, TasteRow>();
   for (const r of reset ? [] : base ?? []) {
     const anchor = r.at && r.at > 0 ? r.at : now;
@@ -299,21 +326,40 @@ export function mergeTaste(base: (TasteRow & { at?: number })[] | null | undefin
     const sigs = r.kind === 'artist' ? artistSigs.get(r.value) ?? []
       : r.kind === 'genre' ? genreSigs.get(r.value) ?? []
       : [];
-    const w = foldTasteSignals(r.weight, anchor, sigs, now);
+    let w = foldTasteSignals(r.weight, anchor, sigs, now);
+    if (r.kind === 'artist' || r.kind === 'genre') w += aggContrib(r.kind, r.value);
     if (w !== 0 || sigs.length === 0) m.set(`${r.kind}|${r.value}`, { kind: r.kind, value: r.value, weight: w });
   }
-  // Chiavi nuove, mai viste dal PC: fold da zero.
+  // Chiavi nuove, mai viste dal PC: fold dalla base compattata (esatto).
   for (const [value, sigs] of artistSigs) {
     const k = `artist|${value}`;
     if (!m.has(k)) {
-      const w = foldTasteSignals(0, 0, sigs, now);
+      const b = aggA.get(value);
+      const w = foldTasteSignals(b?.w ?? 0, b?.t ?? 0, sigs, now);
       if (w !== 0) m.set(k, { kind: 'artist', value, weight: w });
     }
   }
   for (const [value, sigs] of genreSigs) {
     const k = `genre|${value}`;
     if (!m.has(k)) {
-      const w = foldTasteSignals(0, 0, sigs, now);
+      const b = aggG.get(value);
+      const w = foldTasteSignals(b?.w ?? 0, b?.t ?? 0, sigs, now);
+      if (w !== 0) m.set(k, { kind: 'genre', value, weight: w });
+    }
+  }
+  // Chiavi SOLO nell'aggregato: storia compattata senza segnali live né
+  // copia PC — il peso decaduto a ora basta da solo.
+  for (const [value, e] of aggA) {
+    const k = `artist|${value}`;
+    if (!m.has(k)) {
+      const w = decayedWeight(e.w, e.t, now);
+      if (w !== 0) m.set(k, { kind: 'artist', value, weight: w });
+    }
+  }
+  for (const [value, e] of aggG) {
+    const k = `genre|${value}`;
+    if (!m.has(k)) {
+      const w = decayedWeight(e.w, e.t, now);
       if (w !== 0) m.set(k, { kind: 'genre', value, weight: w });
     }
   }
@@ -348,20 +394,28 @@ function affinityEvents(u: number): { key: string; type: string; ts: number }[] 
 
 // Saldo brano decaduto (stessa tabella AFFINITY_WEIGHT del PC). La copia del
 // PC (scaricata quando era online) copre la storia pre-offline; i segnali
-// pendenti la aggiornano. Chiave base: un remaster eredita il saldo.
+// pendenti la aggiornano; l'aggregato compattato copre ciò che la coda ha
+// espulso. Chiave base: un remaster eredita il saldo.
 export function localAffinity(): Map<string, number> {
   const u = myUserId();
   const out = new Map<string, number>();
   const cached = readJson<{ at?: number; rows?: [string, number][] }>(`mh-aff-cache:u${u}`, {});
   const resetTs = pendingTasteResetTs();
-  if (!resetTs) for (const [k, v] of cached.rows ?? []) out.set(k, v);
+  const now = Date.now();
+  // I saldi della cache sono ancorati allo snapshot (`at`): come i pesi
+  // gusti decadono nel tempo — half-life unica 40gg della tabella. Prima
+  // restavano congelati: un saldo di mesi fa pesava come fosse di ieri.
+  const cacheAgeDays = cached.at ? Math.max(0, (now - cached.at) / 86_400_000) : 0;
+  const cacheDecay = Math.pow(0.5, cacheAgeDays / AFFINITY_HALF_LIFE_DAYS);
+  if (!resetTs) for (const [k, v] of cached.rows ?? []) out.set(k, v * cacheDecay);
+  // Memoria compattata dei segnali espulsi: già decaduta a ora dal modulo.
+  for (const [k, v] of aggAffinityRows(now)) out.set(k, (out.get(k) ?? 0) + v);
   const groups = new Map<string, { type: string; ts: number }[]>();
   for (const e of affinityEvents(u)) {
     const l = groups.get(e.key) ?? [];
     l.push({ type: e.type, ts: e.ts });
     groups.set(e.key, l);
   }
-  const now = Date.now();
   for (const [k, evs] of groups) out.set(k, (out.get(k) ?? 0) + affinityOf(evs, now));
   return out;
 }
@@ -386,6 +440,12 @@ export function localContextBoosts(now = new Date()): Map<string, number> {
       if ((we === 1) !== weekend || !dh2(hour)) continue;
       counts.set(artist, (counts.get(artist) ?? 0) + n);
     }
+  }
+  // Memoria compattata (segnali espulsi): stessa forma grezza della griglia
+  // PC, già decaduta — il filtro ±2h/feriale-festivo vale anche per lei.
+  for (const [artist, hour, we, n] of aggCtxRows()) {
+    if ((we === 1) !== weekend || !dh2(hour)) continue;
+    counts.set(artist, (counts.get(artist) ?? 0) + n);
   }
   const consider = (artist: string | undefined, ts: number | undefined) => {
     if (!artist || !ts || ts < cutoff) return;
@@ -422,6 +482,13 @@ export function localCooc(artist: string, limit = 6): string[] {
       if (a === a0 && b !== a0) pairs.set(b, (pairs.get(b) ?? 0) + n);
       else if (b === a0 && a !== a0) pairs.set(a, (pairs.get(a) ?? 0) + n);
     }
+  }
+  // Coppie compattate dei play espulsi dalla coda: la storia lunga dei
+  // co-ascolti sopravvive al cap — decisiva in standalone puro, dove la
+  // cache PC non esiste affatto.
+  for (const [a, b, n] of aggCoocRows()) {
+    if (a === a0 && b !== a0) pairs.set(b, (pairs.get(b) ?? 0) + n);
+    else if (b === a0 && a !== a0) pairs.set(a, (pairs.get(a) ?? 0) + n);
   }
   // Le coppie del log pendente si SOMMANO: se un evento è ancora in coda non
   // è nella storia del PC — e anche dopo il drain contare di più ciò che è
@@ -464,17 +531,26 @@ export function localSkipKeys(): Set<string> {
   // la cache resta valida anche dopo un reset accodato (parità col server).
   const neg = readJson<{ at?: number; keys?: string[] }>(`mh-neg-cache:u${u}`, {});
   for (const k of neg.keys ?? []) out.add(k);
-  const counts = new Map<string, { skips: number; plays: number }>();
+  // Conteggi DECADUTI (half-life 90gg, negUnitWeight/negBuried — la regola
+  // ESATTA del PC): la sepoltura si estingue nel tempo anche in standalone
+  // puro, e i play contano come contro-prova. Compattati (già decaduti a ora
+  // dal modulo) + coda live (pesata per ts del gesto).
+  const now = Date.now();
+  const counts = new Map<string, { sk: number; pl: number }>();
+  for (const [k, e] of aggNegCounts(now)) {
+    counts.set(k, { sk: e.sk, pl: e.pl });
+  }
   for (const e of pendingEvents(u, resetTs)) {
     if (!e.artist || !e.title) continue;
     if (e.type !== 'skip' && e.type !== 'hide' && e.type !== 'play') continue;
     const k = trackBaseKey(e.artist, e.title);
-    const c = counts.get(k) ?? { skips: 0, plays: 0 };
-    if (e.type === 'play') c.plays++;
-    else c.skips++;
+    const w = negUnitWeight(e.ts ?? now, now);
+    const c = counts.get(k) ?? { sk: 0, pl: 0 };
+    if (e.type === 'play') c.pl += w;
+    else c.sk += w;
     counts.set(k, c);
   }
-  for (const [k, c] of counts) if (c.skips >= 2 && c.skips > c.plays) out.add(k);
+  for (const [k, c] of counts) if (negBuried(c.sk, c.pl)) out.add(k);
   return out;
 }
 

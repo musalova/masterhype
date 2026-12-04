@@ -10,7 +10,7 @@ db.exec(`
   CREATE TABLE taste_profile (kind TEXT, value TEXT, weight REAL DEFAULT 0, updated_at INTEGER, user_id INTEGER DEFAULT 1, PRIMARY KEY (kind,value,user_id));
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER, artist TEXT, genre TEXT, type TEXT NOT NULL,
     ts INTEGER NOT NULL, user_id INTEGER NOT NULL DEFAULT 1, title TEXT, video_id TEXT, thumbnail TEXT,
-    hour INTEGER, dow INTEGER, played_s INTEGER, duration_s INTEGER);
+    hour INTEGER, dow INTEGER, played_s INTEGER, duration_s INTEGER, eid TEXT);
 `);
 vi.mock('../src/main/db', () => ({ getDb: () => db }));
 vi.mock('../src/main/settings', () => ({ getSettings: () => ({ country: 'IT' }) }));

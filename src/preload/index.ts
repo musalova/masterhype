@@ -56,8 +56,8 @@ const api = {
     restore: (id: number): Promise<void> => ipcRenderer.invoke(IPC.libraryRestore, id),
     stats: (): Promise<AppStats> => ipcRenderer.invoke(IPC.libraryStats),
     like: (id: number, liked: boolean, ts?: number): Promise<void> => ipcRenderer.invoke(IPC.libraryLike, id, liked, ts),
-    play: (id: number): Promise<void> => ipcRenderer.invoke(IPC.libraryPlay, id),
-    skip: (id: number): Promise<void> => ipcRenderer.invoke(IPC.librarySkip, id),
+    play: (id: number, eid?: string): Promise<void> => ipcRenderer.invoke(IPC.libraryPlay, id, eid),
+    skip: (id: number, eid?: string, playedS?: number): Promise<void> => ipcRenderer.invoke(IPC.librarySkip, id, eid, playedS),
     importFiles: (paths: string[]): Promise<number> => ipcRenderer.invoke(IPC.libraryImport, paths),
     recent: (limit?: number): Promise<TrackRef[]> => ipcRenderer.invoke(IPC.libraryRecent, limit),
     // Copertina come data: URI: MediaImage.src della Media Session rifiuta media://
@@ -72,7 +72,7 @@ const api = {
     affinity: (): Promise<[string, number][]> => ipcRenderer.invoke(IPC.libraryAffinity),
     cooc: (): Promise<[string, string, number][]> => ipcRenderer.invoke(IPC.libraryCooc),
     contextGrid: (): Promise<[string, number, number, number][]> => ipcRenderer.invoke(IPC.libraryContextGrid),
-    remoteEvent: (e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts?: number }): Promise<void> =>
+    remoteEvent: (e: { trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts?: number; eid?: string; playedS?: number }): Promise<void> =>
       ipcRenderer.invoke(IPC.libraryRemoteEvent, e),
     taste: (kind?: string): Promise<{ kind: string; value: string; weight: number }[]> =>
       ipcRenderer.invoke(IPC.libraryTaste, kind),

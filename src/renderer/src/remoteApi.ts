@@ -130,8 +130,9 @@ export const remoteApi: MasterHypeApi = {
   },
   yt: {
     // Modalità autonoma: PC giù + telefono online → YouTube diretto dal telefono.
-    // isOnline()=false è marcato da call() su errore di RETE; un errore applicativo
-    // del server (4xx/5xx) NON deve attivare il fallback.
+    // ytCall ripiega sul diretto anche per errore APPLICATIVO del PC (internet
+    // del PC morto/IP flaggato ma telefono col suo 4G funzionante) — il
+    // fallimento resta in telemetria 'pc-yt', la musica non si ferma.
     search: (q, expand) => ytCall(() => call(IPC.search, q, expand), () => directSearch(q, expand)),
     // Il PC vecchio può non avere il canale → 404 applicativo → []; il
     // diretto copre PC spento e server datati.
@@ -170,8 +171,8 @@ export const remoteApi: MasterHypeApi = {
       .then(async (s) => (isOnline() ? s : (await import('./localData')).localStats(s)))
       .catch(async (e) => { if (isOnline()) throw e; return (await import('./localData')).localStats(null); }),
     like: (id, liked, ts) => call(IPC.libraryLike, id, liked, ts),
-    play: (id) => call(IPC.libraryPlay, id),
-    skip: (id) => call(IPC.librarySkip, id),
+    play: (id, eid) => call(IPC.libraryPlay, id, eid),
+    skip: (id, eid, playedS) => call(IPC.librarySkip, id, eid, playedS),
     importFiles: () => Promise.resolve(0), // niente file system del PC dal telefono
     coverData: (id) => call(IPC.libraryCover, id), // data: URI (per MediaImage.src)
     recent: (l) => cached<TrackRef[]>(`mh-recent-cache:u${myUserId()}`, () => call(IPC.libraryRecent, l))

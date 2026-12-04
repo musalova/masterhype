@@ -3,11 +3,12 @@ import { myUserId, isOnline, callRemote } from './remote';
 import { IPC } from '../../shared/types';
 import type { TrackRef, Playlist, Settings, RemoteLike, LibraryTrack } from '../../shared/types';
 import { compactPlOps, overlayPlaylists, pendingTasteResetTs } from './localData';
+import { compactEvents, compactListens, compactLikes, clearLocalAgg } from './localAgg';
 
 // Stessa forma del payload di library.listen nel preload
 export interface ListenReport {
   trackId?: number; videoId?: string; artist: string; title?: string;
-  thumbnail?: string; playedS: number; durationS?: number;
+  thumbnail?: string; playedS: number; durationS?: number; eid?: string;
 }
 
 // Azioni compiute mentre il PC è spento: restano in coda sul telefono e
@@ -27,7 +28,7 @@ const K_SET = () => `mh-pending-settings:u${myUserId()}`;     // patch settings 
 
 interface PendingLike { videoId: string; liked: boolean; t: TrackRef; ts: number; __tries?: number }
 interface PendingLibLike { id: number; liked: boolean; ts: number; artist?: string; title?: string; __tries?: number }
-interface PendingEvent { trackId?: number; artist: string; title: string; videoId: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts: number; __tries?: number }
+interface PendingEvent { trackId?: number; artist: string; title: string; videoId: string; thumbnail?: string; type: 'play' | 'skip' | 'hide' | 'download'; ts: number; eid?: string; playedS?: number; __tries?: number }
 interface PendingPick { query: string; t: TrackRef; ts: number; __tries?: number }
 interface PendingListen extends ListenReport { ts: number; __tries?: number }
 export interface PendingPlOp {
@@ -79,9 +80,23 @@ try {
 // ma entro la quota localStorage (~5MB: ~300B per voce).
 const CAP = { likes: 1500, events: 1500, picks: 300, listen: 800, pl: 1500, dl: 300 } as const;
 
+// Isteresi di eviction: oltre CAP+SLACK si espelle e si COMPATTA una fetta
+// intera (~SLACK voci) nell'aggregato localAgg, tornando a CAP. Niente più
+// perdita: in modalità senza PC la coda non drena mai e il superamento del
+// cap prima cancellava per sempre i segnali più vecchi — mesi di gusti del
+// telefono-device-principale. Ora la storia si piega in pesi/saldi/conteggi
+// matematicamente esatti (vedi localAgg.ts) e la riscrittura dell'aggregato
+// avviene una volta a fetta, non a ogni play. Per l'utente accoppiato i
+// segnali forti restano in coda e raggiungono comunque il PC.
+const EVICT_SLACK = 200;
+
 export function queueRemoteLike(t: TrackRef, liked: boolean): void {
   const l = read<PendingLike>(K_LIKES()).filter((x) => x.videoId !== t.videoId); // last-write wins
   l.push({ videoId: t.videoId, liked, t, ts: Date.now() });
+  if (l.length > CAP.likes) {
+    const evicted = l.slice(0, l.length - CAP.likes);
+    compactLikes(evicted.map((x) => ({ liked: x.liked, ts: x.ts, artist: x.t?.artist, title: x.t?.title })));
+  }
   write(K_LIKES(), l.slice(-CAP.likes));
   void import('./spillGenres').then((m) => m.primeSpillGenre(t.artist)).catch(() => {});
 }
@@ -95,31 +110,49 @@ export function queueLibLike(id: number, liked: boolean, meta?: { artist?: strin
   if (!(id > 0)) return;
   const l = read<PendingLibLike>(K_LIB_LIKES()).filter((x) => x.id !== id);
   l.push({ id, liked, ts: Date.now(), artist: meta?.artist, title: meta?.title });
+  if (l.length > CAP.likes) {
+    const evicted = l.slice(0, l.length - CAP.likes);
+    compactLikes(evicted.map((x) => ({ liked: x.liked, ts: x.ts, artist: x.artist, title: x.title })));
+  }
   write(K_LIB_LIKES(), l.slice(-CAP.likes));
   void import('./spillGenres').then((m) => m.primeSpillGenre(meta?.artist)).catch(() => {});
 }
 
 // Eviction per valore del segnale: oltre cap si sacrificano prima i play più
 // vecchi (peso debole +1, molto frequenti) — skip/hide/download portano il
-// segnale forte e non devono evaporare per una coda lunga. Prima il taglio
-// FIFO colpiva alla cieca: un mese lontano dal PC bruciava skip e dislike
-// insieme ai play. L'ordine cronologico residuo si preserva (il drain lo usa
-// per la catena delle co-occorrenze).
-function capEvents(l: PendingEvent[]): PendingEvent[] {
-  let excess = l.length - CAP.events;
-  if (excess <= 0) return l;
-  const out: PendingEvent[] = [];
+// segnale forte e, per l'utente accoppiato, devono restare in coda fino al
+// drain del PC. Prima il taglio FIFO colpiva alla cieca: un mese lontano dal
+// PC bruciava skip e dislike insieme ai play. L'ordine cronologico residuo
+// si preserva (il drain lo usa per la catena delle co-occorrenze).
+// GLI ESPULSI NON MUOIONO: il chiamante li compatta in localAgg — la memoria
+// del telefono non perde nulla nemmeno quando il cap cede.
+function splitCapEvents(l: PendingEvent[], cap: number): { kept: PendingEvent[]; evicted: PendingEvent[] } {
+  let excess = l.length - cap;
+  if (excess <= 0) return { kept: l, evicted: [] };
+  const kept: PendingEvent[] = [];
+  const evicted: PendingEvent[] = [];
   for (const e of l) {
-    if (excess > 0 && e.type === 'play') { excess--; continue; }
-    out.push(e);
+    if (excess > 0 && e.type === 'play') { excess--; evicted.push(e); continue; }
+    kept.push(e);
   }
-  return out.slice(-CAP.events); // play insufficienti: taglio FIFO residuo
+  // play insufficienti: taglio FIFO residuo (anche questi compattati)
+  if (kept.length > cap) {
+    evicted.push(...kept.slice(0, kept.length - cap));
+    return { kept: kept.slice(-cap), evicted };
+  }
+  return { kept, evicted };
 }
 
 export function queueEvent(e: Omit<PendingEvent, 'ts'>): void {
   const l = read<PendingEvent>(K_EVENTS());
   l.push({ ...e, ts: Date.now() });
-  write(K_EVENTS(), capEvents(l));
+  if (l.length > CAP.events + EVICT_SLACK) {
+    const { kept, evicted } = splitCapEvents(l, CAP.events);
+    if (evicted.length) compactEvents(evicted);
+    write(K_EVENTS(), kept);
+  } else {
+    write(K_EVENTS(), l);
+  }
   void import('./spillGenres').then((m) => m.primeSpillGenre(e.artist)).catch(() => {});
 }
 
@@ -130,11 +163,19 @@ export function queueSearchPick(query: string, t: TrackRef): void {
   write(K_PICKS(), l.slice(-CAP.picks));
 }
 
-// Completamento ascolto (motore gusti v2): signal accessorio ma non va perso
+// Completamento ascolto (motore gusti v2): signal accessorio ma non va perso.
+// Stessa isteresi degli eventi: la fetta espulsa si compatta in localAgg
+// (gusti/affinità/contesto) invece di evaporare.
 export function queueListen(r: ListenReport): void {
   const l = read<PendingListen>(K_LISTEN());
   l.push({ ...r, ts: Date.now() });
-  write(K_LISTEN(), l.slice(-CAP.listen));
+  if (l.length > CAP.listen + EVICT_SLACK) {
+    const cut = l.length - CAP.listen;
+    compactListens(l.slice(0, cut));
+    write(K_LISTEN(), l.slice(cut));
+  } else {
+    write(K_LISTEN(), l);
+  }
   void import('./spillGenres').then((m) => m.primeSpillGenre(r.artist)).catch(() => {});
 }
 
@@ -148,6 +189,10 @@ export function newTempPlaylistId(): number {
   return -(Date.now() * 10 + (tempSeq++ % 10));
 }
 export function queuePlOp(op: PendingPlOp['op'], args: unknown[]): void {
+  // "Dimentica tutto": la memoria compattata muore col profilo gusti —
+  // esattamente come la coda live smette di contare i segnali pre-reset.
+  // resetAt nell'aggregato blinda le compattazioni successive.
+  if (op === 'tasteReset') clearLocalAgg();
   const l = read<PendingPlOp>(K_PL());
   l.push({ op, args, ts: Date.now() });
   write(K_PL(), compactPlOps(l).slice(-CAP.pl));
@@ -238,6 +283,28 @@ async function drainOne<T>(
   const failed: T[] = [];
   let sent = 0, dropped = 0;
   let netDown = false;
+  // Writeback incrementale ogni 25 consegne: il telefono è il device primario
+  // e le sue code sono grandi — un drain da centinaia di item dura secondi e
+  // se l'app muore a metà (swipe-away, crash, batteria) il writeback finale
+  // non avviene MAI: al drain successivo gli item già consegnati partirebbero
+  // di nuovo (play/skip/like duplicati nei gusti). Tolgliere i consegnati a
+  // tratti limita il costo di serializzazione; item accodati nel frattempo
+  // non si toccano (json diverso → non trovati, restano).
+  let sinceFlush = 0;
+  const unflushed: string[] = [];
+  const flushSent = (item: T): void => {
+    unflushed.push(JSON.stringify(item));
+    if (++sinceFlush < 25) return;
+    sinceFlush = 0;
+    const gone = new Set(unflushed.splice(0));
+    const cur = read<T>(key);
+    let touched = false;
+    for (const g of gone) {
+      const idx = cur.findIndex((x) => JSON.stringify(x) === g);
+      if (idx >= 0) { cur.splice(idx, 1); touched = true; }
+    }
+    if (touched) write(key, cur);
+  };
   for (const item of orig) {
     // PC caduto durante il drain: il resto resta in coda INTATTO (niente
     // tentativo consumato) — un fallimento di rete non dice nulla sull'item,
@@ -247,7 +314,7 @@ async function drainOne<T>(
     // Fase non matura (segnali post-reset in attesa del tasteReset): resta in
     // coda senza consumare un tentativo — sarà mandato nella seconda passata.
     if (defer?.(item)) { failed.push(item); continue; }
-    try { await send(item); sent++; }
+    try { await send(item); sent++; flushSent(item); }
     catch (e) {
       if (e instanceof DeadOp) { dropped++; continue; }
       if (!isOnline()) { netDown = true; failed.push(item); continue; }
@@ -338,7 +405,11 @@ export async function drainPending(): Promise<DrainResult> {
 
       add(await drainOne<PendingListen>(K_LISTEN(),
         (a, b) => a.ts === b.ts && a.videoId === b.videoId,
-        ({ __tries: _tries, ...r }) => api().library.listen(r).then(() => {}), undefined, defer));
+        // trackId sintetici/negativi (brani solo-telefono): completamento per
+        // videoId — stessa regola del drain eventi, niente id che il PC non ha.
+        ({ __tries: _tries, ...r }) => api().library.listen({
+          ...r, trackId: r.trackId != null && r.trackId > 0 ? r.trackId : undefined,
+        }).then(() => {}), undefined, defer));
     };
     await tasteSignals(resetTs > 0 ? (x) => !isPreReset(x) : undefined);
 

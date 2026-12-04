@@ -9,6 +9,7 @@ import { normalizeFeed } from '../../../shared/updateFeed';
 import { runSelfTest, selfTestVerdict, type SelfTestReport } from '../selftest';
 import { useApp } from '../store';
 import { queueSettings, queuePlOp } from '../pendingSync';
+import { clearLocalAgg } from '../localAgg';
 import { SectionTitle, BackLink, Skeleton, LoadingState } from '../components/common';
 import { usePersistedState } from '../persist';
 import { ACCENTS, ACCENT_KEY, MOTION_KEY, applyAppearance, type AccentId } from '../appearance';
@@ -527,6 +528,10 @@ function TasteCard({ taste, reload }: { taste: { kind: string; value: string; we
               if (!confirmReset) { setConfirmReset(true); setTimeout(() => setConfirmReset(false), 4000); return; }
               try {
                 await api().library.tasteReset();
+                // Reset riuscito (PC raggiungibile o standalone): anche la
+                // memoria compattata del telefono riparte da zero — come
+                // farebbe il drain della coda con il reset in mezzo.
+                clearLocalAgg();
                 setConfirmReset(false); reload();
                 toast('Profilo gusti azzerato — il motore riparte da zero', 'ok');
               } catch (e) {

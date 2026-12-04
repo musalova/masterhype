@@ -3,7 +3,8 @@ import { motion } from 'framer-motion';
 import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Radio, Plus, Zap, AudioLines, ListMusic, Settings as SettingsIcon, Search, User, Check, Loader2 } from 'lucide-react';
 import { useApp } from '../store';
 import { api, isRemote } from '../api';
-import { isOnline, resyncWhen, pcGone, isStandalone } from '../remote';
+import { isOnline, resyncWhen, pcGone, isStandalone, myUserId } from '../remote';
+import { pickHeroIndex, heroThumbUrl, HERO_POOL } from '../heroPick';
 import { usePersistedState } from '../persist';
 import { Shelf, TrackPoster } from '../components/Shelf';
 import { CoverImg } from '../components/CoverImg';
@@ -12,6 +13,7 @@ import { STATIONS } from '../../../shared/types';
 import type { AppStats, TrackRef, OnboardArtist, SuggestedTrack } from '../../../shared/types';
 import { offlineSuggest, cleanTags } from '../offlineRec';
 import { queuePlOp } from '../pendingSync';
+import { junkArtist } from '../../../shared/taste';
 
 const CACHE_TTL = 10 * 60 * 1000; // Home: cache 10 min — il refetch dei suggerimenti è lento
 
@@ -108,7 +110,10 @@ function Onboarding({ onDone }: { onDone: () => void }) {
       // il seed va in coda e parte alla riconnessione (op tasteSeed).
       import('../direct').then(({ directCharts }) => directCharts()).then((charts) => {
         const seen = new Set<string>();
-        setArtists(charts.map((t) => t.artist ?? '').filter((a) => a && !seen.has(a) && !!seen.add(a)).slice(0, 20)
+        // Le chart dirette YouTube non hanno il filtro anti-children/curato
+        // dell'onboarding PC: almeno i canali-compilation noti (junkArtist,
+        // stessa blacklist delle scalette) non devono finire tra i seed.
+        setArtists(charts.map((t) => t.artist ?? '').filter((a) => a && !junkArtist(a) && !seen.has(a) && !!seen.add(a)).slice(0, 20)
           .map((name) => ({ name })));
       }).catch(() => {})
     ).finally(() => setLoaded(true));
@@ -251,18 +256,42 @@ export default function Home() {
   // mostrare la stessa verità — prima qui era hardcoded a 80
   const [audioCap] = usePersistedState('mh-pref-audiocap', 80);
 
-  // Il titolo in vetrina: primo suggerimento, altrimenti primo in classifica
-  const hero = sugg[0] ?? charts[0];
-  const heroBg = hero?.thumbnail?.replace(/w\d+-h\d+/, 'w1080-h1080');
+  // Il titolo in vetrina: rotazione a finestre di 20 minuti sui migliori
+  // suggerimenti (o della classifica in fallback) — prima era sempre sugg[0],
+  // deterministico: la stessa copertina per giorni, e per giunta duplicata
+  // nel primo poster della shelf "Per te". Stabile dentro la finestra (niente
+  // flicker tra aperture), varietà nel corso del giorno. Guardrail: mai un
+  // brano appena ascoltato, mai lo stesso della finestra precedente.
+  const heroPool: (SuggestedTrack | TrackRef)[] = (sugg.length ? sugg : charts).slice(0, HERO_POOL) as (SuggestedTrack | TrackRef)[];
+  const heroKey = `mh-hero-last:u${myUserId()}`;
+  const lastVid = (() => { try { return localStorage.getItem(heroKey) ?? undefined; } catch { return undefined; } })();
+  const recentVids = new Set(recent.map((t) => t.videoId).filter((v): v is string => !!v));
+  const heroIdx = pickHeroIndex(heroPool, { lastVid, recentVids });
+  const hero = heroIdx >= 0 ? heroPool[heroIdx] : undefined;
+  const heroReason = hero && 'reason' in hero ? (hero as SuggestedTrack).reason : undefined;
+  // Memoria anti-ripetizione: serve quando la lista si rigenera sotto lo
+  // stesso indice — senza, la finestra nuova potrebbe riproporre lo stesso.
+  useEffect(() => {
+    if (!hero?.videoId) return;
+    try { localStorage.setItem(heroKey, hero.videoId); } catch { /* quota */ }
+  }, [hero?.videoId, heroKey]);
+  const { url: heroBg, fallback: heroBgFallback } = heroThumbUrl(hero?.thumbnail);
   // Precarica il backdrop dell'hero: senza questo l'immagine appare a scatti
-  // (metà scaricata o in ritardo); con la preload entra in fade, già decodificata
+  // (metà scaricata o in ritardo); con la preload entra in fade, già decodificata.
+  // maxresdefault non esiste per tutti i video ytimg → catena di fallback.
   const [heroBgReady, setHeroBgReady] = useState('');
   useEffect(() => {
     if (!heroBg) { setHeroBgReady(''); return; }
     const img = new Image();
     img.onload = () => setHeroBgReady(heroBg);
+    img.onerror = () => {
+      if (!heroBgFallback) return;
+      const fb = new Image();
+      fb.onload = () => setHeroBgReady(heroBgFallback);
+      fb.src = heroBgFallback;
+    };
     img.src = heroBg;
-  }, [heroBg]);
+  }, [heroBg, heroBgFallback]);
 
   // Cold start: profilo senza gusti → onboarding "scegli gli artisti che ami"
   const coldStart = !!stats && stats.topArtists.length === 0 && library.length === 0 && !onboarded;
@@ -310,8 +339,8 @@ export default function Home() {
               </div>
               <h1 className="hero-title text-3xl md:text-4xl font-black tracking-tight leading-tight">{hero.title}</h1>
               <div className="text-base text-white/85 mt-1.5 font-medium">{hero.artist}</div>
-              {'reason' in hero && hero.reason && (
-                <div className="text-[12px] text-white/60 mt-2 max-w-md">{hero.reason}</div>
+              {heroReason && (
+                <div className="text-[12px] text-white/60 mt-2 max-w-md">{heroReason}</div>
               )}
               <div className="flex flex-wrap items-center gap-3 mt-5">
                 <button onClick={() => play(hero, sugg.length ? sugg : charts)}
@@ -422,7 +451,9 @@ export default function Home() {
               title={library.length ? 'Sto imparando i tuoi gusti…' : 'Nessun suggerimento ancora'}
               sub="Ascolta e metti like: MasterHype impara e ti propone brani coerenti." />
           ) : (
-            <Shelf>{sugg.map((t, i) => <TrackPoster key={t.videoId + i} t={t} i={i} queue={sugg} />)}</Shelf>
+            // L'hero in vetrina esce dalla shelf: lo stesso brano non deve
+            // apparire due volte nella stessa schermata (coda = lista visibile).
+            <Shelf>{sugg.filter((t) => t.videoId !== hero?.videoId).map((t, i, vis) => <TrackPoster key={t.videoId + i} t={t} i={i} queue={vis} />)}</Shelf>
           )}
         </section>
 

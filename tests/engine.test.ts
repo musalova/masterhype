@@ -7,7 +7,7 @@ const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER, artist TEXT, genre TEXT, type TEXT NOT NULL,
     ts INTEGER NOT NULL, user_id INTEGER NOT NULL DEFAULT 1, title TEXT, video_id TEXT, thumbnail TEXT,
-    hour INTEGER, dow INTEGER, played_s INTEGER, duration_s INTEGER);
+    hour INTEGER, dow INTEGER, played_s INTEGER, duration_s INTEGER, eid TEXT);
   CREATE TABLE taste_profile (kind TEXT, value TEXT, weight REAL DEFAULT 0, updated_at INTEGER, user_id INTEGER DEFAULT 1, PRIMARY KEY (kind,value,user_id));
   CREATE TABLE artist_cooc (user_id INTEGER, a TEXT, b TEXT, n INTEGER DEFAULT 1, ts INTEGER, PRIMARY KEY (user_id,a,b));
   CREATE TABLE usage (user_id INTEGER, name TEXT, n INTEGER DEFAULT 1, ts INTEGER, PRIMARY KEY (user_id,name));
@@ -125,5 +125,163 @@ describe('onboarding e uso funzioni', () => {
     expect(engine.usageStats().find((u) => u.name === 'screen:home')?.n).toBe(3);
     engine.trackUsage('x'.repeat(80), 1); // troppo lungo: ignorato
     expect(engine.usageStats().some((u) => u.name.length > 60)).toBe(false);
+  });
+});
+
+describe('deduplica at-least-once (telefono device primario)', () => {
+  it('stessa eid consegnata due volte = un solo evento, un solo peso', async () => {
+    const library = await import('../src/main/services/library');
+    const eid = 'test-eid-1';
+    const ev = { trackId: undefined, artist: 'Dedup Art', title: 'X', videoId: 'dv1', type: 'play' as const, ts: Date.now() - 1000, eid };
+    library.recordRemoteEvent(ev, 6);
+    library.recordRemoteEvent(ev, 6); // riconsegna identica
+    const n = db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=6 AND video_id='dv1'").get() as { c: number };
+    expect(n.c).toBe(1);
+  });
+  it('senza eid: stesso tipo+videoId+ts al millisecondo = riconsegna, ignorata', async () => {
+    const library = await import('../src/main/services/library');
+    const ts = Date.now() - 5000;
+    const ev = { artist: 'Legacy Art', title: 'X', videoId: 'dl1', type: 'skip' as const, ts };
+    library.recordRemoteEvent(ev, 7);
+    library.recordRemoteEvent(ev, 7);
+    const n = db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=7 AND video_id='dl1'").get() as { c: number };
+    expect(n.c).toBe(1);
+    // ma due skip LEGITTIMI a ts diversi contano entrambi
+    library.recordRemoteEvent({ ...ev, ts: ts - 60_000 }, 7);
+    const n2 = db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=7 AND video_id='dl1'").get() as { c: number };
+    expect(n2.c).toBe(2);
+  });
+  it('listen: completamento riconsegnato con stessa eid non pesa due volte', async () => {
+    const before = db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=8 AND type='complete'").get() as { c: number };
+    engine.recordListen({ artist: 'Lis Art', videoId: 'ls1', playedS: 200, durationS: 200, ts: Date.now(), eid: 'l-eid-1' }, 8);
+    engine.recordListen({ artist: 'Lis Art', videoId: 'ls1', playedS: 200, durationS: 200, ts: Date.now(), eid: 'l-eid-1' }, 8);
+    const after = db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=8 AND type='complete'").get() as { c: number };
+    expect(after.c - before.c).toBe(1);
+  });
+  it('play_count segue evento: la riconsegna non lo gonfia', async () => {
+    const library = await import('../src/main/services/library');
+    try { db.exec('ALTER TABLE tracks ADD COLUMN play_count INTEGER DEFAULT 0'); } catch { /* */ }
+    db.exec('CREATE TABLE IF NOT EXISTS track_likes (track_id INTEGER, user_id INTEGER, ts INTEGER, PRIMARY KEY (track_id, user_id))');
+    db.prepare('INSERT INTO tracks (video_id, title, artist) VALUES (?,?,?)')
+      .run('pc1', 'T', 'PC Art');
+    const id = (db.prepare("SELECT id FROM tracks WHERE video_id='pc1'").get() as { id: number }).id;
+    // Clock finto a passi di 5ms: il dedup di fallback (senza eid) confronta
+    // type+ts+videoId al millisecondo — tre chiamate nello stesso ms reale
+    // colliderebbero. In produzione i gesti umani non collidono mai a quella
+    // scala; qui il tempo va controllato per determinismo.
+    let fakeT = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => (fakeT += 5));
+    try {
+      const eid = 'pc-eid-1';
+      library.markPlayed(id, 9, eid);
+      library.markPlayed(id, 9, eid); // riconsegna
+      const pc = db.prepare('SELECT play_count FROM tracks WHERE id=?').get(id) as { play_count: number };
+      expect(pc.play_count).toBe(1);
+      library.markPlayed(id, 9); // ascolto nuovo senza eid: conta
+      const pc2 = db.prepare('SELECT play_count FROM tracks WHERE id=?').get(id) as { play_count: number };
+      expect(pc2.play_count).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('annullamento play→skip (PC)', () => {
+  const U = 20;
+  it('lo skip annulla il play accoppiato: saldo artista = solo lo skip', async () => {
+    const now = Date.now();
+    library.recordEvent(null, 'Ann Art', 'play', { title: 'S', videoId: 'an1', ts: now - 5000 }, U);
+    const before = (db.prepare("SELECT weight FROM taste_profile WHERE kind='artist' AND value='ann art' AND user_id=?").get(U) as { weight: number } | undefined)?.weight ?? 0;
+    expect(before).toBeCloseTo(1, 1);
+    library.recordEvent(null, 'Ann Art', 'skip', { title: 'S', videoId: 'an1', ts: now - 1000 }, U);
+    // Il play è sparito dalla tabella…
+    expect((db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=? AND type='play' AND video_id='an1'").get(U) as { c: number }).c).toBe(0);
+    // …e il saldo del profilo è il peso dello skip (−1), non zero
+    const w = (db.prepare("SELECT weight FROM taste_profile WHERE kind='artist' AND value='ann art' AND user_id=?").get(U) as { weight: number }).weight;
+    expect(w).toBeCloseTo(-1, 1);
+  });
+  it('finestra adattiva: playedS copre i brani lunghi oltre i 300s fissi', () => {
+    const now = Date.now();
+    // Skip a metà di una traccia di 12 minuti: il play risale a 360s prima —
+    // oltre la finestra fissa di 300s, dentro quella adattiva (360+30).
+    library.recordEvent(null, 'Long Art', 'play', { title: 'Suite', videoId: 'lg1', ts: now - 361_000 }, U);
+    library.recordEvent(null, 'Long Art', 'skip', { title: 'Suite', videoId: 'lg1', ts: now - 1000, playedS: 360 }, U);
+    expect((db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=? AND type='play' AND video_id='lg1'").get(U) as { c: number }).c).toBe(0);
+    // Senza playedS la finestra resta quella fissa: lo stesso play NON si annulla
+    library.recordEvent(null, 'Long Art', 'play', { title: 'Suite2', videoId: 'lg2', ts: now - 361_000 }, U);
+    library.recordEvent(null, 'Long Art', 'skip', { title: 'Suite2', videoId: 'lg2', ts: now - 1000 }, U);
+    expect((db.prepare("SELECT COUNT(*) c FROM events WHERE user_id=? AND type='play' AND video_id='lg2'").get(U) as { c: number }).c).toBe(1);
+  });
+  it('play_count torna indietro quando il play è annullato', async () => {
+    try { db.exec('ALTER TABLE tracks ADD COLUMN play_count INTEGER DEFAULT 0'); } catch { /* */ }
+    db.exec('CREATE TABLE IF NOT EXISTS track_likes (track_id INTEGER, user_id INTEGER, ts INTEGER, PRIMARY KEY (track_id, user_id))');
+    db.prepare('INSERT INTO tracks (video_id, title, artist) VALUES (?,?,?)').run('anp1', 'T', 'Ann PC');
+    const id = (db.prepare("SELECT id FROM tracks WHERE video_id='anp1'").get() as { id: number }).id;
+    let fakeT = 1_800_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => (fakeT += 5000));
+    try {
+      library.markPlayed(id, U);
+      library.markPlayed(id, U);
+      expect((db.prepare('SELECT play_count FROM tracks WHERE id=?').get(id) as { play_count: number }).play_count).toBe(2);
+      // Skip entro la finestra: annulla il play più recente → count scende a 1
+      library.markSkipped(id, U, undefined, 30);
+      expect((db.prepare('SELECT play_count FROM tracks WHERE id=?').get(id) as { play_count: number }).play_count).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('le co-occorrenze del play annullato vengono decrementate', async () => {
+    const U2 = 21;
+    const now = Date.now();
+    // Timing coerente col gesto reale: CY suona per ~299s poi viene saltato —
+    // il suo play sta a 299s dallo skip (finestra adattiva 329s lo copre).
+    library.recordEvent(null, 'CX', 'play', { title: 'x', videoId: 'cx1', ts: now - 500_000 }, U2);
+    await new Promise((r) => setTimeout(r, 40));
+    library.recordEvent(null, 'CY', 'play', { title: 'y', videoId: 'cy1', ts: now - 300_000 }, U2);
+    await new Promise((r) => setTimeout(r, 40));
+    library.recordEvent(null, 'CZ', 'play', { title: 'z', videoId: 'cz1', ts: now - 200_000 }, U2);
+    await new Promise((r) => setTimeout(r, 40));
+    const cnt = () => (db.prepare('SELECT COUNT(*) c FROM artist_cooc WHERE user_id=?').get(U2) as { c: number }).c;
+    expect(cnt()).toBe(2); // cx-cy e cy-cz
+    // Skip di CY con playedS che copre il suo play (299s prima, finestra 329s)
+    library.recordEvent(null, 'CY', 'skip', { title: 'y', videoId: 'cy1', ts: now - 1000, playedS: 299 }, U2);
+    expect(cnt()).toBe(0); // entrambe le coppie erano mediate dal play annullato
+  });
+});
+
+describe('negativeTracks decaduto (PC)', () => {
+  const U = 22;
+  const ins = (artist: string, title: string, type: string, ts: number) =>
+    db.prepare('INSERT INTO events (artist,title,type,ts,user_id,video_id) VALUES (?,?,?,?,?,?)')
+      .run(artist, title, type, ts, U, `v${ts}${type}${title}`);
+  it('skip freschi seppelliscono; skip di anni fa no (perdono nel tempo)', () => {
+    const now = Date.now();
+    const DAY = 86_400_000;
+    // Freschi: due skip netti in settimana → sepolto
+    ins('Fresh', 'Bad', 'skip', now - 2 * DAY);
+    ins('Fresh', 'Bad', 'skip', now - 1 * DAY);
+    // Vecchi: tre skip di 4 anni fa → peso residuo irrisorio, NON sepolto
+    ins('Old', 'Meh', 'skip', now - 1400 * DAY);
+    ins('Old', 'Meh', 'skip', now - 1390 * DAY);
+    ins('Old', 'Meh', 'hide', now - 1380 * DAY);
+    const neg = library.negativeTracks(U);
+    expect(neg.some((t) => t.artist === 'Fresh' && t.title === 'Bad')).toBe(true);
+    expect(neg.some((t) => t.artist === 'Old' && t.title === 'Meh')).toBe(false);
+  });
+  it('i play controbilanciano: perdono per contro-prova', () => {
+    const now = Date.now();
+    const DAY = 86_400_000;
+    ins('Mixed', 'Grower', 'skip', now - 5 * DAY);
+    ins('Mixed', 'Grower', 'skip', now - 4 * DAY);
+    for (let i = 0; i < 5; i++) ins('Mixed', 'Grower', 'play', now - i * DAY - 12 * 3600_000);
+    const neg = library.negativeTracks(U);
+    expect(neg.some((t) => t.artist === 'Mixed' && t.title === 'Grower')).toBe(false);
+  });
+  it('varianti del titolo base condividono il conteggio', () => {
+    const now = Date.now();
+    ins('Var', 'Song', 'skip', now - 1000);
+    ins('Var', 'Song (Live)', 'skip', now - 500);
+    const neg = library.negativeTracks(U);
+    expect(neg.some((t) => t.artist === 'Var')).toBe(true);
   });
 });

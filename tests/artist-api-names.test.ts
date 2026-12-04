@@ -12,7 +12,7 @@ function mkDb(): DatabaseSync {
   d.exec(`
     CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER, artist TEXT,
       type TEXT NOT NULL, title TEXT, video_id TEXT, thumbnail TEXT, ts INTEGER NOT NULL,
-      user_id INTEGER NOT NULL, played_s INTEGER, duration_s INTEGER, hour INTEGER, dow INTEGER);
+      user_id INTEGER NOT NULL, played_s INTEGER, duration_s INTEGER, hour INTEGER, dow INTEGER, eid TEXT);
     CREATE TABLE artist_cooc (user_id INTEGER NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL,
       n INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (user_id,a,b));
     CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, artist TEXT, genre TEXT, deleted_at INTEGER);

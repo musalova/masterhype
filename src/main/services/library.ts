@@ -1,6 +1,6 @@
 import { getDb } from '../db';
 import type { LibraryTrack, Playlist, AppStats, RemoteLike, TrackRef } from '../../shared/types';
-import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey } from '../../shared/taste';
+import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey, normText, negUnitWeight, negBuried } from '../../shared/taste';
 
 // Re-export di compatibilità: la formula vive in shared/taste.ts (unica fonte
 // PC↔telefono) — backup.ts e gli altri consumatori main non cambiano import.
@@ -107,16 +107,21 @@ export function setLiked(id: number, liked: boolean, u: number, ts?: number): vo
 }
 
 // play_count resta globale (uso del file); l'evento di ascolto è per-utente
-export function markPlayed(id: number, u: number): void {
-  getDb().prepare('UPDATE tracks SET play_count = play_count + 1 WHERE id=?').run(id);
+export function markPlayed(id: number, u: number, eid?: string): void {
   const t = getTrack(id, u);
-  if (t) recordEvent(id, t.artist, 'play', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail }, u);
+  // play_count si incrementa solo se l'evento è davvero nuovo: una riconsegna
+  // (drain ripetuto/risposta persa) non deve gonfiare né i gusti né il conteggio.
+  if (t && recordEvent(id, t.artist, 'play', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, eid }, u)) {
+    getDb().prepare('UPDATE tracks SET play_count = play_count + 1 WHERE id=?').run(id);
+  }
 }
 
-// Skip entro pochi secondi: segnale negativo nel profilo gusti
-export function markSkipped(id: number, u: number): void {
+// Skip entro pochi secondi: segnale negativo nel profilo gusti.
+// playedS = secondi suonati prima dell'abbandono: guida la finestra esatta
+// dell'annullamento del play accoppiato (brani lunghi inclusi).
+export function markSkipped(id: number, u: number, eid?: string, playedS?: number): void {
   const t = getTrack(id, u);
-  if (t) recordEvent(id, t.artist, 'skip', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail }, u);
+  if (t) recordEvent(id, t.artist, 'skip', { title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, eid, playedS }, u);
 }
 
 // Ultimi brani riprodotti — locali E remoti (per "Ascoltati di recente" in Home).
@@ -244,16 +249,16 @@ export function remoteLikes(u: number): RemoteLike[] {
 // 'hide' = dislike deliberato: pesa più di uno skip, meno di un unlike esplicito.
 export function recordRemoteEvent(e: {
   trackId?: number; artist: string; title?: string; videoId?: string; thumbnail?: string;
-  type: 'play' | 'skip' | 'hide' | 'download'; ts?: number;
+  type: 'play' | 'skip' | 'hide' | 'download'; ts?: number; eid?: string; playedS?: number;
 }, u: number): void {
   // Un play drenato dal telefono per una traccia di libreria conta anche nel
-  // play_count del file (in live passa da markPlayed): senza, mesi di ascolti
-  // fuori casa non muovevano "Le tue più ascoltate". Il ramo live NON passa
-  // di qui → niente doppio conteggio.
-  if (e.type === 'play' && e.trackId != null && e.trackId > 0) {
+  // play_count del file (in live passa da markPlayed) — ma solo se l'evento
+  // non è una riconsegna già processata: il conteggio segue l'insert, non la chiamata.
+  const inserted = recordEvent(e.trackId ?? null, e.artist, e.type,
+    { title: e.title, videoId: e.videoId, thumbnail: e.thumbnail, ts: e.ts, eid: e.eid, playedS: e.playedS }, u);
+  if (inserted && e.type === 'play' && e.trackId != null && e.trackId > 0) {
     try { getDb().prepare('UPDATE tracks SET play_count = play_count + 1 WHERE id=?').run(e.trackId); } catch { /* */ }
   }
-  recordEvent(e.trackId ?? null, e.artist, e.type, { title: e.title, videoId: e.videoId, thumbnail: e.thumbnail, ts: e.ts }, u);
 }
 
 // ts dei segnali: gli eventi drenati dal telefono portano il timestamp
@@ -297,35 +302,104 @@ function applyArtistSignal(artist: string, weight: number, trackId: number | nul
 // telefono, shared/taste.annulPlaysForSkips) e si compensa il peso +1 già
 // applicato. Idempotente: un secondo skip non trova più il play → niente
 // doppia compensazione.
+// Decrementa una coppia di co-ascolto (chiavi norm, ordinate come in
+// engine.enrichEvent): il play annullato non deve lasciare forza fantasma
+// sulle coppie — altrimenti l'artista sistematicamente saltato continuerebbe
+// a "legare" con ciò che gli stava intorno nella sessione.
+function decrementCooc(u: number, artistX: string | null, artistY: string | null): void {
+  if (!artistX || !artistY) return;
+  const a = normText(artistX), b = normText(artistY);
+  if (!a || !b || a === b) return;
+  const [x, y] = a < b ? [a, b] : [b, a];
+  try {
+    getDb().prepare('UPDATE artist_cooc SET n = n - 1 WHERE user_id=? AND a=? AND b=?').run(u, x, y);
+    getDb().prepare('DELETE FROM artist_cooc WHERE user_id=? AND a=? AND b=? AND n <= 0').run(u, x, y);
+  } catch { /* tabella assente su DB vecchissimo */ }
+}
+
 function annulPairedPlay(
   trackId: number | null, artist: string | null,
-  meta: { title?: string; videoId?: string } | undefined, ts: number, u: number,
+  meta: { title?: string; videoId?: string; playedS?: number } | undefined, ts: number, u: number,
 ): void {
   try {
+    const db = getDb();
     const conds: string[] = [];
     const args: (string | number)[] = [];
     if (meta?.videoId) { conds.push('video_id = ?'); args.push(meta.videoId); }
     if (trackId != null) { conds.push('track_id = ?'); args.push(trackId); }
     if (!conds.length && artist && meta?.title) { conds.push('artist = ? AND title = ?'); args.push(artist, meta.title); }
     if (!conds.length) return;
-    const row = getDb().prepare(
-      `SELECT id, track_id, artist FROM events WHERE user_id=? AND type='play'
+    // Finestra adattiva: il play è stato registrato alla prova di audio reale
+    // (~1s dall'avvio) e lo skip dopo playedS secondi — il play cercato sta a
+    // playedS+pochi secondi di distanza, non oltre. La finestra fissa di 300s
+    // non copriva i brani lunghi (skip a metà di una traccia >10 min = play
+    // fuori finestra → saldo di nuovo zero); il margine di 30s copre jitter
+    // di registrazione e l'assenza di playedS (hide da menu, item pre-update).
+    const windowMs = meta?.playedS && meta.playedS > 0
+      ? Math.max(SKIP_ANNUL_WINDOW_MS, (meta.playedS + 30) * 1000)
+      : SKIP_ANNUL_WINDOW_MS;
+    const row = db.prepare(
+      `SELECT id, track_id, artist, ts FROM events WHERE user_id=? AND type='play'
        AND ts BETWEEN ? AND ? AND (${conds.join(' OR ')})
        ORDER BY ts DESC LIMIT 1`)
-      .get(u, ts - SKIP_ANNUL_WINDOW_MS, ts, ...args) as { id: number; track_id: number | null; artist: string | null } | undefined;
+      .get(u, ts - windowMs, ts, ...args) as { id: number; track_id: number | null; artist: string | null; ts: number } | undefined;
     if (!row) return;
-    getDb().prepare('DELETE FROM events WHERE id=?').run(row.id);
-    // Compensa il +1 del play (e il suo spillover generi): il saldo netto
-    // della coppia resta il solo peso dello skip/hide, come da tabella.
-    if (row.artist) applyArtistSignal(row.artist, -signalWeight('play'), row.track_id, u);
+    db.prepare('DELETE FROM events WHERE id=?').run(row.id);
+    // Compensa il play con la STESSA entità con cui era entrato: il delta
+    // applicato era decaduto al ts del gesto (decayedWeight), quindi la
+    // compensazione piena −1 avrebbe scontato ~10% in più su play di una
+    // settimana — il saldo della coppia deve restare esattamente lo skip.
+    if (row.artist) applyArtistSignal(row.artist, -decayedWeight(signalWeight('play'), row.ts), row.track_id, u);
+    // Anche il conteggio file torna indietro: il play annullato non è mai
+    // esistito per nessuna vista ("Le tue più ascoltate" contava gli skip).
+    if (row.track_id != null && row.track_id > 0) {
+      try { db.prepare('UPDATE tracks SET play_count = MAX(0, play_count - 1) WHERE id=?').run(row.track_id); } catch { /* */ }
+    }
+    // Co-occorrenze generate dal play cancellato: la coppia col play
+    // precedente nella sessione (stessa ricerca speculare di enrichEvent) e
+    // quella col play successivo di cui era il precedente più recente.
+    const SESSION_MS = 30 * 60_000;
+    const prev = db.prepare(
+      `SELECT artist FROM events WHERE user_id=? AND type='play' AND id<>? AND ts BETWEEN ? AND ? AND artist IS NOT NULL
+       ORDER BY ts DESC LIMIT 1`).get(u, row.id, row.ts - SESSION_MS, row.ts) as { artist: string } | undefined;
+    if (prev) decrementCooc(u, prev.artist, row.artist);
+    const next = db.prepare(
+      `SELECT artist FROM events WHERE user_id=? AND type='play' AND id<>? AND ts BETWEEN ? AND ? AND artist IS NOT NULL
+       ORDER BY ts ASC LIMIT 1`).get(u, row.id, row.ts + 1, row.ts + SESSION_MS) as { artist: string } | undefined;
+    if (next) decrementCooc(u, row.artist, next.artist);
   } catch { /* l'annullamento è accessorio: mai rompere la registrazione */ }
+}
+
+// Deduplica at-least-once: il telefono spedisce segnali in regime "almeno una
+// volta" (crash a metà drain, risposta persa dopo il processing su rete mobile).
+// Con `eid` (uuid generato dal client ALL'INTENTO e viaggiando identico su live
+// e coda) il doppio è riconosciuto sempre. Senza eid (item accodati pre-update)
+// vale la firma esatta (tipo+videoId+ts al millisecondo): due gesti umani
+// identici non capitano nello stesso millisecondo — un match è una riconsegna.
+// Ritorna true se l'evento è stato inserito davvero: i conteggi accessori
+// (play_count) si agganciano a questo, mai alla chiamata.
+export function eventDuplicate(
+  type: string, ts: number, u: number,
+  eid?: string, videoId?: string, trackId?: number | null,
+): boolean {
+  const db = getDb();
+  if (eid) {
+    if (db.prepare('SELECT 1 FROM events WHERE user_id=? AND eid=? LIMIT 1').get(u, eid)) return true;
+  }
+  const keyId = videoId ?? (trackId != null && trackId > 0 ? `#${trackId}` : null);
+  if (keyId != null) {
+    return !!db.prepare(
+      `SELECT 1 FROM events WHERE user_id=? AND type=? AND ts=? AND COALESCE(video_id, '#' || track_id) = ? LIMIT 1`)
+      .get(u, type, ts, keyId);
+  }
+  return false;
 }
 
 export function recordEvent(
   trackId: number | null, artist: string | null, type: string,
-  meta?: { title?: string; videoId?: string; thumbnail?: string; ts?: number },
+  meta?: { title?: string; videoId?: string; thumbnail?: string; ts?: number; eid?: string; playedS?: number },
   u = 1,
-): void {
+): boolean {
   // Cintura: title/video_id alimentano trackAffinity, negativeTracks e i
   // "recenti" — un meta dimenticato su un evento legato a una traccia lo
   // rendeva invisibile ai gusti fino al backfill del boot successivo (mai
@@ -333,16 +407,19 @@ export function recordEvent(
   if (trackId != null && (meta?.title == null || meta?.videoId == null)) {
     const t = getDb().prepare('SELECT title, video_id FROM tracks WHERE id=?').get(trackId) as
       { title: string | null; video_id: string | null } | undefined;
+    // Spread obbligatorio: ricostruire l'oggetto da zero perdeva ts/eid/playedS —
+    // proprio gli eventi col meta da colmare perdevano dedup e timestamp reale.
     meta = {
+      ...meta,
       title: meta?.title ?? t?.title ?? undefined,
       videoId: meta?.videoId ?? t?.video_id ?? undefined,
-      thumbnail: meta?.thumbnail,
     };
   }
   const ts = saneTs(meta?.ts);
+  if (eventDuplicate(type, ts, u, meta?.eid, meta?.videoId, trackId)) return false;
   if (type === 'skip' || type === 'hide') annulPairedPlay(trackId, artist, meta, ts, u);
-  const res = getDb().prepare('INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id) VALUES (?,?,?,?,?,?,?,?)')
-    .run(trackId, artist, type, meta?.title ?? null, meta?.videoId ?? null, meta?.thumbnail ?? null, ts, u);
+  const res = getDb().prepare('INSERT INTO events (track_id, artist, type, title, video_id, thumbnail, ts, user_id, eid) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(trackId, artist, type, meta?.title ?? null, meta?.videoId ?? null, meta?.thumbnail ?? null, ts, u, meta?.eid ?? null);
   // Contesto (ora/giorno) + co-occorrenza artisti nella stessa sessione —
   // calcolati sul timestamp REALE dell'evento, non su quello del drain.
   void import('./engine').then((e) => e.enrichEvent(res.lastInsertRowid, type, artist, u)).catch(() => {});
@@ -351,6 +428,7 @@ export function recordEvent(
   // col valore che avrebbe oggi se fosse arrivato subito — non ringiovanito.
   // Eventi live: ts=now → fattore 1, invariato.
   if (artist && weight !== 0) applyArtistSignal(artist, decayedWeight(weight, ts), trackId, u);
+  return true;
 }
 
 // Decadimento temporale dei gusti — la formula è in shared/taste.ts
@@ -378,22 +456,31 @@ export function bumpTaste(kind: 'artist' | 'genre' | 'tag', value: string, delta
 // esatto SQL divideva il segnale tra varianti e la soglia non scattava mai).
 // I play annullati dagli skip accoppiati non ci sono più nella tabella (li
 // cancella recordEvent) — il rapporto skips/plays riflette la realtà.
+// Conteggio DECADUTO (shared/taste: negUnitWeight/negBuried — stessa regola
+// del telefono): ogni skip/hide/play pesa 1 alla nascita, half-life 90gg.
+// Il brano sepolto torna proponibile quando il rifiuto è vecchio (perdono
+// nel tempo) o quando i play lo controbilanciano (perdono per contro-prova).
+// Prima: conteggi interi all-time — due skip di un anno fa seppellivano per
+// sempre, e i gusti che cambiano non riabilitavano mai il brano.
 export function negativeTracks(u: number): { artist: string; title: string }[] {
   const rows = getDb().prepare(
-    `SELECT artist, title, type FROM events
+    `SELECT artist, title, type, ts FROM events
      WHERE title IS NOT NULL AND type IN ('skip','play','hide') AND user_id=?`).all(u) as
-    { artist: string; title: string; type: string }[];
-  const counts = new Map<string, { skips: number; plays: number; artist: string; title: string }>();
+    { artist: string; title: string; type: string; ts: number }[];
+  const now = Date.now();
+  const counts = new Map<string, { sk: number; pl: number; artist: string; title: string }>();
   for (const r of rows) {
     const k = trackBaseKey(r.artist, r.title);
     if (!k || k === '|') continue;
-    const c = counts.get(k) ?? { skips: 0, plays: 0, artist: r.artist, title: r.title };
-    if (r.type === 'play') c.plays++;
-    else c.skips++;
+    const w = negUnitWeight(r.ts, now);
+    if (w < 0.01) continue; // oltre ~1.7 anni il contributo è trascurabile
+    const c = counts.get(k) ?? { sk: 0, pl: 0, artist: r.artist, title: r.title };
+    if (r.type === 'play') c.pl += w;
+    else c.sk += w;
     counts.set(k, c);
   }
   return [...counts.values()]
-    .filter((c) => c.skips >= 2 && c.skips > c.plays)
+    .filter((c) => negBuried(c.sk, c.pl))
     .map((c) => ({ artist: c.artist, title: c.title }));
 }
 

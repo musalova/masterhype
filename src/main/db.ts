@@ -91,6 +91,18 @@ const MIGRATIONS: (() => void)[] = [
              UPDATE remote_likes SET artist='Sconosciuto' WHERE artist LIKE '[object%';
              UPDATE tracks SET artist='Sconosciuto' WHERE artist LIKE '[object%'`);
   },
+  // 2 — chiave di idempotenza eventi: il telefono (device di ascolto
+  // principale) spedisce i segnali in regime at-least-once; un drain
+  // interrotto o una risposta persa dopo il processing non deve più
+  // duplicare play/skip/like nei gusti.
+  () => {
+    const db = getDb();
+    const cols = (db.prepare('PRAGMA table_info(events)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('eid')) {
+      db.exec('ALTER TABLE events ADD COLUMN eid TEXT');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_events_eid ON events(user_id, eid) WHERE eid IS NOT NULL');
+  },
 ];
 
 export function initDb(): void {
@@ -367,18 +379,16 @@ export function runMaintenance(): void {
         ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run(String(Date.now()));
       // Gli eventi di ascolto (play/partial/complete) sono i voluminosi e il
       // loro peso sui gusti decade a ~0 ben prima dei 18 mesi (half-life
-      // ~45gg in tasteProfile/trackAffinity): potati. ECCEZIONE: i play di
-      // brani con skip/hide storici restano — negativeTracks confronta
-      // skip vs play su tutta la storia e potarli romperebbe il rapporto.
+      // ~45gg in tasteProfile/trackAffinity): potati. Nessuna eccezione per
+      // negativeTracks: il conteggio skip/play è DECADUTO (half-life 90gg,
+      // contributo <0.01 oltre ~598gg ignorato) — a 18 mesi un evento pesa
+      // al massimo ~0.015 contro una soglia di sepoltura di 1.5, quindi la
+      // conservazione selettiva non cambierebbe alcun esito.
       // I segnali espliciti (like/unlike/skip/hide/download/burn) non sono
       // potati: rari, e sono la memoria a lungo termine dei gusti.
       deleted += Number(db.prepare(
-        `DELETE FROM events WHERE ts < ? AND type IN ('play','partial','complete')
-         AND (title IS NULL OR NOT EXISTS (
-           SELECT 1 FROM events e2
-           WHERE e2.user_id = events.user_id AND e2.type IN ('skip','hide') AND e2.ts < ?
-             AND e2.artist IS events.artist AND e2.title IS events.title))`)
-        .run(cutoff, cutoff).changes);
+        `DELETE FROM events WHERE ts < ? AND type IN ('play','partial','complete')`)
+        .run(cutoff).changes);
       deleted += Number(db.prepare('DELETE FROM artist_cooc WHERE ts < ?').run(cutoff).changes);
       deleted += Number(db.prepare('DELETE FROM usage WHERE ts < ?').run(cutoff).changes);
       deleted += Number(db.prepare(

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+  <stop stop-color="#2dd4bf"/><stop offset=".55" stop-color="#7ee8d0"/><stop offset=".82" stop-color="#ffd28f"/><stop offset="1" stop-color="#ff9e3d"/>
+</linearGradient><linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+  <stop stop-color="#2dd4bf" stop-opacity=".9"/><stop offset=".5" stop-color="#7ee8d0" stop-opacity=".12"/><stop offset="1" stop-color="#ff9e3d" stop-opacity=".8"/>
+</linearGradient></defs>
+<rect width="1024" height="1024" rx="225" fill="#0c0a10"/>
+<circle cx="512" cy="512" r="392" fill="#101a1c" stroke="url(#ring)" stroke-width="10"/>
+<circle cx="512" cy="512" r="352" fill="none" stroke="#d5e5df" stroke-opacity=".07" stroke-width="2.5"/>
+<path d="M120 512a392 392 0 0 1 392-392" fill="none" stroke="#2dd4bf" stroke-width="17" stroke-linecap="round"/>
+<path d="M904 512a392 392 0 0 1-392 392" fill="none" stroke="#ff9e3d" stroke-width="17" stroke-linecap="round"/>
+<g transform="translate(512 512) scale(1.22) translate(-512 -512)">
+<path d="M262 648V376l150 168 150-168v272m100-272v272m150-272v272m-150-136h150" fill="none" stroke="url(#g)" stroke-width="66" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

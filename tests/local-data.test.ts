@@ -123,15 +123,16 @@ describe('seed di onboarding e negativi del PC', () => {
     expect(localTaste('artist')).toEqual([]);
   });
   it('localSkipKeys unisce cache del PC e skip accodati (parità negativeTracks)', () => {
-    // Parità col server: serve skips >= 2 E skips > plays — UN solo skip è
-    // rumore, non un pattern. Gli unlike non entrano nel filtro per-brano
-    // (agiscono via peso artista, come sul PC).
+    // Parità col server: conteggi DECADUTI (half-life 90gg) — serve sk >= 1.5
+    // E sk > pl. Gli skip recenti contano ~1 ciascuno; gli unlike non entrano
+    // nel filtro per-brano (agiscono via peso artista, come sul PC).
+    const now = Date.now();
     data.set('mh-neg-cache:u1', JSON.stringify({ at: 1, keys: [trackBaseKey('Vasco', 'Albachiara')] }));
     data.set('mh-pending-events:u1', JSON.stringify([
-      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 2 },
-      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: 3 },
+      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: now - 2000 },
+      { artist: 'Nek', title: 'Laura non c\'è', type: 'skip', ts: now - 1000 },
     ]));
-    data.set('mh-pending-likes:u1', JSON.stringify([{ videoId: 'x', liked: false, t: { artist: 'Pooh', title: 'Pensiero' }, ts: 4 }]));
+    data.set('mh-pending-likes:u1', JSON.stringify([{ videoId: 'x', liked: false, t: { artist: 'Pooh', title: 'Pensiero' }, ts: now - 500 }]));
     const k = localSkipKeys();
     expect(k.has(trackBaseKey('vasco', 'albachiara'))).toBe(true);
     expect(k.has(trackBaseKey('nek', 'laura non c\'è'))).toBe(true);
@@ -141,25 +142,39 @@ describe('seed di onboarding e negativi del PC', () => {
   it('un solo skip non basta; la coppia play+skip si annulla', () => {
     // Il renderer registra SEMPRE il play all'avvio: la coppia play+skip si
     // annulla (il play esce dal conteggio) → 1 skip netto sotto soglia.
+    const now = Date.now();
     data.set('mh-pending-events:u1', JSON.stringify([
-      { artist: 'A', title: 'T', type: 'play', ts: 1000 },
-      { artist: 'A', title: 'T', type: 'skip', ts: 1020 },
+      { artist: 'A', title: 'T', type: 'play', ts: now - 2000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: now - 1000 },
     ]));
     expect(localSkipKeys().size).toBe(0);
     // Due skip reali (ciascuno col suo play annullato) → il brano è negativo.
     data.set('mh-pending-events:u1', JSON.stringify([
-      { artist: 'A', title: 'T', type: 'play', ts: 1000 },
-      { artist: 'A', title: 'T', type: 'skip', ts: 1020 },
-      { artist: 'A', title: 'T', type: 'play', ts: 5000 },
-      { artist: 'A', title: 'T', type: 'skip', ts: 5020 },
+      { artist: 'A', title: 'T', type: 'play', ts: now - 5000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: now - 4000 },
+      { artist: 'A', title: 'T', type: 'play', ts: now - 3000 },
+      { artist: 'A', title: 'T', type: 'skip', ts: now - 2000 },
     ]));
     expect(localSkipKeys().has(trackBaseKey('a', 't'))).toBe(true);
   });
+  it('il perdono temporale vale anche nella coda live: skip molto vecchi sbiadiscono', () => {
+    // Skip di ~4 anni fa (5+ half-life da 90gg): peso residuo < 0.05 ciascuno,
+    // nemmeno due arrivano alla soglia 1.5 — la regola ESATTA del PC.
+    const now = Date.now();
+    const old = now - 1500 * 86_400_000;
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'A', title: 'T', type: 'skip', ts: old },
+      { artist: 'A', title: 'T', type: 'skip', ts: old + 1000 },
+      { artist: 'A', title: 'T', type: 'hide', ts: old + 2000 },
+    ]));
+    expect(localSkipKeys().has(trackBaseKey('a', 't'))).toBe(false);
+  });
   it('neg-cache assente o corrotta → solo i segnali accodati', () => {
+    const now = Date.now();
     data.set('mh-neg-cache:u1', '{corrotto');
     data.set('mh-pending-events:u1', JSON.stringify([
-      { artist: 'A', title: 'T', type: 'hide', ts: 1 },
-      { artist: 'A', title: 'T', type: 'hide', ts: 2 },
+      { artist: 'A', title: 'T', type: 'hide', ts: now - 2000 },
+      { artist: 'A', title: 'T', type: 'hide', ts: now - 1000 },
     ]));
     expect([...localSkipKeys()]).toEqual([trackBaseKey('a', 't')]);
   });

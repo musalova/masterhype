@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Disc3, Heart, ThumbsDown, Shuffle, Repeat, Repeat1, ListMusic, Radio, Waves, ChevronUp, Loader2, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useApp, notePlaybackPos, pickNextIndex } from '../store';
+import { consumeStrongSignal } from '../skipGuard';
 import { api, mediaUrl, isRemote } from '../api';
 import { useDeviceState } from '../persist';
 import { MUTED_KEY } from '../storePersist';
@@ -89,7 +90,7 @@ export default function PlayerBar() {
     : streamPhase ? 'risolvo lo stream…' : '';
   // Ascolto reale del brano corrente: secondi effettivamente suonati (non la
   // posizione: un seek in avanti non conta). Inviato al motore gusti al cambio brano.
-  const listen = useRef<{ vid: string; t: (TrackRef & { local?: boolean }) | null; played: number; last: number; dur: number }>({ vid: '', t: null, played: 0, last: 0, dur: 0 });
+  const listen = useRef<{ vid: string; t: (TrackRef & { local?: boolean }) | null; played: number; last: number; dur: number; playSent?: boolean }>({ vid: '', t: null, played: 0, last: 0, dur: 0 });
   // Skip causato da errore dello stream (cascata errOrSkip): NON è un giudizio
   // dell'utente sul brano — il flush lo legge una volta e lo consuma.
   const autoSkip = useRef(false);
@@ -105,8 +106,15 @@ export default function PlayerBar() {
     // giudizio), cascate di errore stream (autoSkip).
     if (l.t && cause !== 'unload') {
       const dur = l.dur || l.t.durationS || 0;
-      const abandoned = !autoSkip.current && (dur > 0 ? l.played < dur * 0.5 : l.played < 30);
-      if (abandoned) useApp.getState().recordRemote(l.t, 'skip');
+      // consumeStrongSignal: un hide/dislike appena registrato sul brano È il
+      // segnale — lo skip di abbandono sopra sarebbe doppio conteggio (−3 per
+      // un gesto da −2).
+      const abandoned = !autoSkip.current && !consumeStrongSignal(l.t.videoId)
+        && (dur > 0 ? l.played < dur * 0.5 : l.played < 30);
+      // playedS viaggia col segnale: il PC lo usa per la finestra ESATTA di
+      // annullamento del play accoppiato — anche su brani lunghi, dove la
+      // finestra fissa di 300s non arrivava (skip a metà di tracce >10 min).
+      if (abandoned) useApp.getState().recordRemote(l.t, 'skip', { playedS: l.played });
     }
     autoSkip.current = false;
     l.played = 0; l.last = 0;
@@ -240,7 +248,7 @@ export default function PlayerBar() {
   // Cambio brano → chiudi il conteggio del precedente e apri quello nuovo
   useEffect(() => {
     if (listen.current.vid && listen.current.vid !== cur?.videoId) flushListen();
-    listen.current = { vid: cur?.videoId ?? '', t: cur ?? null, played: 0, last: 0, dur: 0 };
+    listen.current = { vid: cur?.videoId ?? '', t: cur ?? null, played: 0, last: 0, dur: 0, playSent: false };
   }, [cur?.videoId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onUnload = () => flushListen('unload'); // chiudere l'app non è uno skip
@@ -557,6 +565,15 @@ export default function PlayerBar() {
       if (delta > 0 && delta <= 2) l.played += delta;
       l.last = a.currentTime;
       if (Number.isFinite(a.duration)) l.dur = a.duration;
+      // L'evento 'play' si registra QUI, alla prima prova di audio reale —
+      // non all'intento in store.play. Sul telefono in 4G gli stream falliscono
+      // spesso: prima ogni cascata di errore lasciava un +1 fantasma nei gusti
+      // (senza skip a compensare, vedi autoSkip) e gli artisti PIÙ difficili
+      // da streammare risultavano sistematicamente sopravvalutati.
+      if (!l.playSent && l.played >= 1 && l.t) {
+        l.playSent = true;
+        useApp.getState().recordRemote(l.t, 'play');
+      }
       // 30s di riproduzione reale = catena sana: lo streak di errori si azzera
       // (un URL gated che muore dopo pochi secondi NON conta come successo).
       if (l.played >= 30 && failStreak.current) failStreak.current = 0;
