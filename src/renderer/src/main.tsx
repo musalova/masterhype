@@ -36,6 +36,11 @@ async function boot(): Promise<void> {
     setBootStage('Recupero le tue preferenze…');
     await Promise.race([syncPrefs(), new Promise((r) => setTimeout(r, 3500))]);
   }
+  // Senza PC ogni ricerca/stazione userà il motore diretto: il chunk
+  // youtubei.js (773KB, lazy) parte in background ora — il primo uso non
+  // aspetta il download del codice. Solo standalone: in remoto pairato il
+  // motore diretto serve raramente e 4G è prezioso.
+  if (remote && isStandalone()) void import('./direct').then((m) => m.directWarmup()).catch(() => {});
   setBootStage('Preparo il tuo spazio musicale…');
   const [{ default: Entry }, { initAppearance }, { RootErrorBoundary }] = await Promise.all([
     needsPairing ? import('./components/ConnectGate') : import('./App'),

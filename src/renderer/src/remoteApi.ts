@@ -5,7 +5,7 @@
 
 import { IPC } from '../../shared/types';
 import { trackBaseKey } from '../../shared/taste';
-import type { Playlist, TrackRef, AppStats, AppInfo, AppUpdateState, MhDevice } from '../../shared/types';
+import type { Playlist, TrackRef, ListenStats, AppStats, AppInfo, AppUpdateState, MhDevice } from '../../shared/types';
 import type { MasterHypeApi } from '../../preload/index';
 import {
   callRemote as call, on, isOnline, myUserId, pcGone, markPcFresh,
@@ -170,6 +170,9 @@ export const remoteApi: MasterHypeApi = {
     stats: () => cached<AppStats>(`mh-stats-cache:u${myUserId()}`, () => call(IPC.libraryStats))
       .then(async (s) => (isOnline() ? s : (await import('./localData')).localStats(s)))
       .catch(async (e) => { if (isOnline()) throw e; return (await import('./localData')).localStats(null); }),
+    // Storico ascolti: vive negli eventi del PC — senza PC non è ricostruibile
+    // dal telefono (la cache tiene l'ultima copia per finestre già viste).
+    listenStats: (days) => cached<ListenStats>(`mh-listenstats-cache:u${myUserId()}:${days}`, () => call(IPC.libraryListenStats, days)),
     like: (id, liked, ts) => call(IPC.libraryLike, id, liked, ts),
     play: (id, eid) => call(IPC.libraryPlay, id, eid),
     skip: (id, eid, playedS) => call(IPC.librarySkip, id, eid, playedS),

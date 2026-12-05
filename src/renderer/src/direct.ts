@@ -112,6 +112,15 @@ export async function mhFetch(input: string | Request | URL, init?: RequestInit)
 type Yt = Innertube;
 let ytP: Promise<Yt> | null = null;
 
+// Precarica SOLO il chunk youtubei.js (773KB) nella cache del browser, senza
+// creare la sessione: in modalità senza PC ogni ricerca/stazione passa di qui
+// e il primo uso non deve pagare il download del codice oltre alla rete dati.
+// Chiamato al boot in standalone — la sessione (visitorData, player) resta
+// pigra perché costa richieste vere a YouTube.
+export function directWarmup(): void {
+  void import('youtubei.js/web.bundle').catch(() => {});
+}
+
 function client(): Promise<Yt> {
   ytP ??= (async () => {
     // web.bundle = build single-file: il dist multi-file crea circular import

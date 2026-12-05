@@ -235,6 +235,23 @@ export interface AppStats {
   topGenres: { genre: string; weight: number }[];
 }
 
+// Statistiche d'ascolto su finestra temporale (gusti.ts listenStats):
+// aggrega gli eventi complete/partial/skip/like del periodo — i 'play' non
+// contano: sono l'inizio, la verità è il completamento (played_s reale).
+export interface ListenStats {
+  days: number;              // finestra in giorni (0 = da sempre)
+  minutes: number;           // minuti davvero ascoltati nel periodo
+  plays: number;             // completamenti + parziali
+  completes: number;
+  skips: number;
+  likes: number;
+  topTracks: { title: string; artist: string; videoId?: string; thumbnail?: string; count: number; minutes: number }[];
+  topArtists: { artist: string; count: number; minutes: number }[];
+  topGenres: { genre: string; count: number }[];
+  hourHist: number[];        // 24 slot: minuti ascoltati per ora del giorno
+  sinceTs: number | null;    // primo evento mai registrato ("con te da…")
+}
+
 // ---- Stazioni: raccolte tipo radio per mood/genere/decennio/novità ----
 // Click → coda iniziale + radio infinita, senza dover cercare i titoli.
 
@@ -388,6 +405,7 @@ export const IPC = {
   libraryRemove: 'lib:remove',
   libraryRestore: 'lib:restore',
   libraryStats: 'lib:stats',
+  libraryListenStats: 'lib:listen-stats',
   libraryLike: 'lib:like',
   libraryPlay: 'lib:play',
   librarySkip: 'lib:skip',

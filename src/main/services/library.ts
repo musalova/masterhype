@@ -1,5 +1,5 @@
 import { getDb } from '../db';
-import type { LibraryTrack, Playlist, AppStats, RemoteLike, TrackRef } from '../../shared/types';
+import type { LibraryTrack, Playlist, AppStats, ListenStats, RemoteLike, TrackRef } from '../../shared/types';
 import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey, normText, negUnitWeight, negBuried } from '../../shared/taste';
 
 // Re-export di compatibilità: la formula vive in shared/taste.ts (unica fonte
@@ -614,4 +614,65 @@ export function stats(u: number): AppStats {
     topArtists: tasteProfile(u, 'artist').slice(0, 8).map((r) => ({ artist: r.value, weight: r.weight })),
     topGenres: tasteProfile(u, 'genre').slice(0, 8).map((r) => ({ genre: r.value, weight: r.weight })),
   };
+}
+
+// Statistiche d'ascolto su finestra temporale ("il tuo anno", ma anche la
+// settimana): aggrega gli eventi di ascolto veri — complete vale 1, partial
+// 0.5; i 'play' sono solo l'avvio e non contano. I minuti sono i played_s
+// realmente registrati, non la durata nominale dei brani. Il genere arriva
+// dal file in libreria quando l'evento non lo porta (spesso è null).
+export function listenStats(u: number, days: number): ListenStats {
+  const db = getDb();
+  const since = days > 0 ? Date.now() - days * 86_400_000 : 0;
+  const genreOf = new Map<number, string>();
+  for (const r of db.prepare('SELECT id, genre FROM tracks WHERE genre IS NOT NULL').all() as { id: number; genre: string }[]) {
+    if (r.genre) genreOf.set(r.id, r.genre);
+  }
+  const rows = db.prepare(
+    `SELECT type, artist, title, video_id, thumbnail, played_s, hour, genre, track_id FROM events
+     WHERE user_id=? AND ts>=? AND type IN ('complete','partial','skip','like')`).all(u, since) as
+    { type: string; artist: string | null; title: string | null; video_id: string | null; thumbnail: string | null; played_s: number | null; hour: number | null; genre: string | null; track_id: number | null }[];
+
+  const out: ListenStats = {
+    days, minutes: 0, plays: 0, completes: 0, skips: 0, likes: 0,
+    topTracks: [], topArtists: [], topGenres: [], hourHist: new Array(24).fill(0),
+    sinceTs: (db.prepare('SELECT MIN(ts) t FROM events WHERE user_id=?').get(u) as { t: number | null }).t ?? null,
+  };
+  const tracks = new Map<string, { title: string; artist: string; videoId?: string; thumbnail?: string; count: number; sec: number }>();
+  const artists = new Map<string, { count: number; sec: number }>();
+  const genres = new Map<string, number>();
+  for (const r of rows) {
+    if (r.type === 'skip') { out.skips++; continue; }
+    if (r.type === 'like') { out.likes++; continue; }
+    const w = r.type === 'complete' ? 1 : 0.5;
+    const sec = r.played_s ?? 0;
+    out.plays++;
+    if (r.type === 'complete') out.completes++;
+    out.minutes += sec / 60;
+    if (r.hour != null && r.hour >= 0 && r.hour < 24) out.hourHist[r.hour] += sec / 60;
+    const artist = (r.artist ?? '').trim();
+    if (!artist) continue;
+    const a = artists.get(artist) ?? { count: 0, sec: 0 };
+    a.count += w; a.sec += sec;
+    artists.set(artist, a);
+    const g = r.genre ?? (r.track_id != null ? genreOf.get(r.track_id) : undefined);
+    if (g) genres.set(g, (genres.get(g) ?? 0) + w);
+    if (r.title) {
+      const k = trackBaseKey(artist, r.title);
+      const t = tracks.get(k) ?? { title: r.title, artist, count: 0, sec: 0 };
+      t.count += w; t.sec += sec;
+      if (!t.videoId && r.video_id) t.videoId = r.video_id;
+      if (!t.thumbnail && r.thumbnail) t.thumbnail = r.thumbnail;
+      tracks.set(k, t);
+    }
+  }
+  out.topTracks = [...tracks.values()].sort((x, y) => y.count - x.count || y.sec - x.sec).slice(0, 10)
+    .map((t) => ({ title: t.title, artist: t.artist, videoId: t.videoId, thumbnail: t.thumbnail, count: Math.round(t.count * 10) / 10, minutes: Math.round(t.sec / 60) }));
+  out.topArtists = [...artists.entries()].sort((x, y) => y[1].count - x[1].count || y[1].sec - x[1].sec).slice(0, 8)
+    .map(([artist, v]) => ({ artist, count: Math.round(v.count * 10) / 10, minutes: Math.round(v.sec / 60) }));
+  out.topGenres = [...genres.entries()].sort((x, y) => y[1] - x[1]).slice(0, 8)
+    .map(([genre, count]) => ({ genre, count: Math.round(count * 10) / 10 }));
+  out.minutes = Math.round(out.minutes);
+  out.hourHist = out.hourHist.map((m) => Math.round(m));
+  return out;
 }

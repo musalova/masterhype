@@ -9,6 +9,7 @@ import { usePersistedState } from '../persist';
 import { Shelf, TrackPoster } from '../components/Shelf';
 import { CoverImg } from '../components/CoverImg';
 import { SectionTitle, Empty, SkeletonCards, Skeleton, ProgressBar, LoadingState } from '../components/common';
+import StatsView from '../components/StatsView';
 import { STATIONS } from '../../../shared/types';
 import type { AppStats, TrackRef, OnboardArtist, SuggestedTrack } from '../../../shared/types';
 import { offlineSuggest, cleanTags } from '../offlineRec';
@@ -196,6 +197,7 @@ export default function Home() {
   const sugg = homeCache?.sugg.length ? homeCache.sugg : suggLocal;
   const charts = homeCache?.charts ?? [];
   const [loading, setLoading] = useState(!homeCache);
+  const [showStats, setShowStats] = useState(false);
 
   const load = async (force = false) => {
     void api().library.stats().then(setStats).catch(() => {});
@@ -406,9 +408,10 @@ export default function Home() {
           </motion.button>
         )}
 
-        {/* Statistiche compatte */}
+        {/* Statistiche compatte — il tap apre la vista completa degli ascolti */}
         {stats && (
-          <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm -mt-2">
+          <button onClick={() => setShowStats(true)} title="Apri le tue statistiche di ascolto"
+            className="flex flex-wrap gap-x-6 gap-y-2 text-sm -mt-2 text-left rounded-lg px-2 py-1.5 -ml-2 hover:bg-panel/60 transition-colors">
             {[
               { icon: Music2, label: 'brani', value: stats.trackCount },
               { icon: Flame, label: 'minuti', value: stats.totalMinutes },
@@ -420,7 +423,8 @@ export default function Home() {
                 <span className="font-bold text-txt">{value}</span> {label}
               </div>
             ))}
-          </div>
+            <span className="text-xs text-accent flex items-center gap-1">Statistiche <ArrowRight size={12} /></span>
+          </button>
         )}
 
         {/* ===== Shelf: le tue stazioni ===== */}
@@ -478,6 +482,7 @@ export default function Home() {
           </section>
         )}
       </div>
+      {showStats && <StatsView onClose={() => setShowStats(false)} />}
     </div>
   );
 }
