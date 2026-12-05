@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, RefreshCw, Gem, Globe, Search as SearchIcon } from 'lucide-react';
+import { TrendingUp, RefreshCw, Gem, Globe, Search as SearchIcon, Heart } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { api, isRemote } from '../api';
 import { isOnline } from '../remote';
@@ -9,7 +9,8 @@ import TrackRow from '../components/TrackRow';
 import { CoverImg } from '../components/CoverImg';
 import { SectionTitle, Empty, LoadingState } from '../components/common';
 import type { TrendItem, TrackRef } from '../../../shared/types';
-import { cachedTrends, cacheTrends, offlineTrends } from '../offlineRec';
+import { cachedTrends, cacheTrends, offlineTrends, tasteRowsOffline } from '../offlineRec';
+import { normText } from '../../../shared/taste';
 
 // Titoli "sporchi" da YouTube ("Artista - Titolo (Official Video)") → solo il titolo
 const cleanTitle = (t: string) => t
@@ -21,7 +22,7 @@ const cleanTitle = (t: string) => t
 export default function Trends({ embedded = false }: { embedded?: boolean }) {
   const [items, setItems] = useState<TrendItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = usePersistedState<'all' | 'niche'>('mh-pref-trendtab', 'all');
+  const [tab, setTab] = usePersistedState<'all' | 'niche' | 'mine'>('mh-pref-trendtab', 'all');
   const { toast, seedSearch } = useApp();
 
   const load = async (refresh = false) => {
@@ -43,7 +44,15 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const shown = tab === 'niche' ? items.filter((i) => i.niche) : items;
+  // Integrazione gusti: gli artisti con peso >= 2 nel profilo (un like o
+  // ascolti ripetuti — non il singolo passaggio) marchiano la riga e
+  // alimentano il tab "per te". Offline funziona uguale: tasteRowsOffline
+  // fonde cache PC e segnali locali.
+  const loved = new Set(
+    tasteRowsOffline('artist').filter((r) => r.weight >= 2).map((r) => normText(r.value)),
+  );
+  const isMine = (artist: string) => loved.has(normText(artist));
+  const shown = tab === 'niche' ? items.filter((i) => i.niche) : tab === 'mine' ? items.filter((i) => isMine(i.artist)) : items;
   const asTracks: (TrendItem & { tr?: TrackRef })[] = shown.map((i) => ({
     ...i,
     tr: i.videoId ? { videoId: i.videoId, title: i.title, artist: i.artist, thumbnail: i.thumbnail, source: 'ytmusic' as const } : undefined,
@@ -59,6 +68,8 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
                 <Globe size={12} /> Trend</button>
               <button onClick={() => setTab('niche')} className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1 ${tab === 'niche' ? 'bg-accent text-white' : 'text-dim'}`}>
                 <Gem size={12} /> Nicchia</button>
+              <button onClick={() => setTab('mine')} className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1 ${tab === 'mine' ? 'bg-accent text-white' : 'text-dim'}`}>
+                <Heart size={12} /> Per te</button>
             </div>
             <button onClick={() => load(true)} disabled={loading}
               className="text-xs px-3 py-1.5 rounded-lg bg-panel2 hover:bg-line text-dim hover:text-txt flex items-center gap-1">
@@ -72,8 +83,8 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
 
       {!loading && shown.length === 0 && (
         <Empty icon={<TrendingUp size={36} />}
-          title={tab === 'niche' ? 'Nessuna gemma di nicchia trovata' : 'Nessun dato trend'}
-          sub={tab === 'niche' ? 'Configura Last.fm nelle Impostazioni per scoperte di nicchia più precise.' : 'Prova a rilanciare la scansione.'} />
+          title={tab === 'niche' ? 'Nessuna gemma di nicchia trovata' : tab === 'mine' ? 'Niente di tuo in classifica ora' : 'Nessun dato trend'}
+          sub={tab === 'niche' ? 'Configura Last.fm nelle Impostazioni per scoperte di nicchia più precise.' : tab === 'mine' ? 'Quando un artista che ami sale in tendenza lo trovi qui.' : 'Prova a rilanciare la scansione.'} />
       )}
 
       <div className="bg-panel border border-line rounded-xl divide-y divide-line/50">
@@ -101,6 +112,7 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
             {/* Badge fonte: sotto il numero, a sinistra — non copre più le azioni della riga */}
             <div className="absolute left-3 bottom-0.5 flex items-center gap-1 pointer-events-none max-md:hidden">
               {it.niche && <span className="text-[8px] px-1 rounded bg-accent2/20 text-accent2 font-medium flex items-center gap-0.5"><Gem size={8} /> nicchia</span>}
+              {isMine(it.artist) && <span className="text-[8px] px-1 rounded bg-accent/20 text-accent font-medium flex items-center gap-0.5"><Heart size={8} /> per te</span>}
             </div>
           </motion.div>
         ))}
