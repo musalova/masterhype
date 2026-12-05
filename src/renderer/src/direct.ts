@@ -229,7 +229,7 @@ function formatPool(info: any, wantVideo: boolean, maxH?: number): any[] {
 // `deadline` = budget complessivo: su rete scarsa una cascata completa può
 // durare minuti (10 client × getBasicInfo + fino a 3 probe ciascuno) — meglio
 // dichiarare fallimento e passare al brano dopo che restare muti a caricare.
-async function streamUrl(videoId: string, wantVideo = false, maxH?: number, deadline = Date.now() + 60_000): Promise<string> {
+async function streamUrl(videoId: string, wantVideo = false, maxH?: number, deadline = Date.now() + 60_000, maxClients = Infinity): Promise<string> {
   // Tracce Audius (id 'audius:<id>' prodotti dall'auto-riparazione): endpoint
   // diretto, 302 al file audio — come sul PC (downloader.streamUrl).
   if (videoId.startsWith('audius:')) {
@@ -277,7 +277,7 @@ async function streamUrl(videoId: string, wantVideo = false, maxH?: number, dead
   // hot-fixabile: il feed pubblico app-update.json può portare `ytClients`
   // (aggiornato senza release APK quando Google rompe un client — vedi
   // update.ts); la lista di base è shared/yt-clients.json.
-  for (const c of clientCascade()) {
+  for (const c of clientCascade().slice(0, maxClients)) {
     if (Date.now() > deadline) break; // budget finito: meglio errore che hang
     const tc = performance.now();
     try {
@@ -379,8 +379,20 @@ const audiusStreamUrl = (id: string) => `${AUDIUS}/tracks/${id}/stream?app_name=
 // 3) ultima spiaggia Audius con match stretto artista+titolo.
 // Budget complessivo 120s: senza tetto la cascata completa (cascata client +
 // 5 candidati × stessa cascata) su rete scarsa poteva durare minuti.
+// Cache breve del prefetch: vale solo per il brano che sta per partire —
+// gli URL googlevideo scadono, ma 4 minuti coprono il passaggio di traccia.
+const preStream = new Map<string, { url: string; ts: number }>();
+export function prefetchDirectStream(videoId: string): void {
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId) || preStream.has(videoId)) return;
+  void streamUrl(videoId, false, undefined, Date.now() + 8_000, 1)
+    .then((url) => preStream.set(videoId, { url, ts: Date.now() }))
+    .catch(() => preStream.delete(videoId));
+}
+
 export async function directPlayStream(videoId: string, artist?: string, title?: string): Promise<PlayStreamResult> {
   const deadline = Date.now() + 120_000;
+  const pre = preStream.get(videoId);
+  if (pre && Date.now() - pre.ts < 240_000) { preStream.delete(videoId); return { url: pre.url, videoId, healed: false }; }
   try {
     return { url: await streamUrl(videoId, false, undefined, deadline), videoId, healed: false };
   } catch (e) {

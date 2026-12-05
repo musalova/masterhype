@@ -419,6 +419,7 @@ select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px sol
   .app-workspace { gap: 0; }
   .app-main { border: 0; border-radius: 0; }
   .app-sidebar { height: var(--mobile-nav-height); border: 0; border-top: 1px solid var(--color-line); border-radius: 0; background: var(--color-bg); }
+  .sidebar-scroll { display: contents; }
   .app-sidebar nav { height: 64px; flex: 1; }
   .nav-item { min-height: 52px; border: 0; border-radius: 12px; gap: 5px; }
   /* Il fondo del tab attivo lo porta la pill animata (layoutId): il CSS

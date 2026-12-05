@@ -7,7 +7,7 @@ import { api, isRemote } from '../api';
 import { resyncWhen, pcGone, isStandalone, syncNote } from '../remote';
 import TrackRow from '../components/TrackRow';
 import { SectionTitle, Empty, ProgressBar, SkeletonRows } from '../components/common';
-import type { DriveInfo, BurnProgress, LibraryTrack } from '../../../shared/types';
+import type { DriveInfo, BurnProgress, LibraryTrack, Playlist } from '../../../shared/types';
 
 // Riga trascinabile: grip a sinistra avvia il drag, il resto della riga resta cliccabile
 function CdRow({ t, i, onRemove }: { t: LibraryTrack; i: number; onRemove: () => void }) {
@@ -25,6 +25,46 @@ function CdRow({ t, i, onRemove }: { t: LibraryTrack; i: number; onRemove: () =>
       </div>
     </Reorder.Item>
   );
+}
+
+// Stima Audio CD condivisa dalla barra capacità: settori WAV (75/s,
+// arrotondati per traccia) + gap 2s + lead-in/out SOLO se c'è almeno un brano.
+export function audioCdMinutes(tracks: Pick<LibraryTrack, 'durationS'>[]): number {
+  if (!tracks.length) return 0;
+  const sectors = tracks.reduce((s, t) => s + Math.ceil((t.durationS ?? 210) * 75 + 45), 0);
+  return (sectors + Math.max(0, tracks.length - 1) * 150 + 11250) / 4500;
+}
+
+type PlaylistWriter = {
+  create: (name: string, kind: Playlist['kind']) => Promise<Playlist>;
+  add: (playlistId: number, trackId: number) => Promise<void>;
+};
+
+export function resolveCdPlaylistTracks(tracks: LibraryTrack[], library: LibraryTrack[]): LibraryTrack[] {
+  return tracks.map((t) => {
+    const synced = library.find((x) => x.id === t.id && !x.phoneOnly && x.id > 0)
+      ?? library.find((x) => x.videoId === t.videoId && !x.phoneOnly && x.id > 0);
+    if (synced) return synced;
+    return library.find((x) => x.videoId === t.videoId && (x.phoneOnly || x.id <= 0)) ?? t;
+  });
+}
+
+export async function saveCdPlaylist(playlists: PlaylistWriter, name: string, tracks: LibraryTrack[]) {
+  const eligible = tracks.filter((t) => !t.phoneOnly && t.id > 0);
+  const skipped = tracks.length - eligible.length;
+  if (!eligible.length) return { pl: null, added: 0, failed: 0, skipped, total: tracks.length };
+  const pl = await playlists.create(name, 'cd-audio');
+  let added = 0;
+  let failed = 0;
+  for (const t of eligible) {
+    try {
+      await playlists.add(pl.id, t.id);
+      added++;
+    } catch {
+      failed++;
+    }
+  }
+  return { pl, added, failed, skipped, total: tracks.length };
 }
 
 export default function CdBuilder() {
@@ -68,15 +108,13 @@ export default function CdBuilder() {
 
   const drive = drives.find((d) => d.id === driveId);
   const mediaReady = !!(drive?.mediaPresent && drive?.mediaBlank);
+  const rewritable = !!(drive?.mediaPresent && !drive.mediaBlank && /rw/i.test(drive.mediaType ?? ''));
   // Stima come il pre-flight di burner.ts: settori WAV (75/s, arrotondati a
   // settore per traccia) + gap 2s (150 settori) + ~150s di lead-in/out disco.
   // Barra e gate coincidono con ciò che finisce davvero sul CD — prima si
   // sommavano solo i metadati e partivano scalette che il check reale
   // abortiva dopo aver convertito tutti i WAV.
-  const minutes = useMemo(() => {
-    const sectors = cdQueue.reduce((s, t) => s + Math.ceil((t.durationS ?? 210) * 75 + 45), 0);
-    return (sectors + Math.max(0, cdQueue.length - 1) * 150 + 11250) / 4500;
-  }, [cdQueue]);
+  const minutes = useMemo(() => audioCdMinutes(cdQueue), [cdQueue]);
   const overAudio = minutes > audioCap;
   // Stima reale: durata × bitrate (default 320k) / 8 + ~5% overhead tag/cover
   const totalMB = useMemo(() => {
@@ -85,11 +123,11 @@ export default function CdBuilder() {
   }, [cdQueue, settings]);
   const overMp3 = totalMB > 700;
 
-  const startBurn = async (kind: 'audio' | 'data') => {
+  const startBurn = async (kind: 'audio' | 'data', freshlyErased = false) => {
     if (!drive) return toast('Nessun masterizzatore selezionato', 'err');
     if (!cdQueue.length) return toast('CD vuoto: aggiungi brani dalla Libreria', 'err');
     if (!drive.mediaPresent) return toast('Inserisci un CD nel masterizzatore', 'err');
-    if (!drive.mediaBlank) return toast('Il disco non è vuoto — cancellalo o usa un CD vergine', 'err');
+    if (!drive.mediaBlank && !freshlyErased) return toast('Il disco non è vuoto — cancellalo o usa un CD vergine', 'err');
     if (kind === 'audio' && overAudio) return toast(`Troppo lungo per Audio CD (${minutes.toFixed(0)} min > ${audioCap})`, 'err');
     setBurning({ jobId: '', phase: 'prepare', percent: 0 });
     phaseRef.current = 'prepare';
@@ -107,15 +145,45 @@ export default function CdBuilder() {
   const erase = async (full: boolean) => {
     if (!drive || actionBusy) return;
     setActionBusy(true);
+    // Pannello subito visibile: la completa dura 20-40 minuti, il progresso
+    // reale arriva dagli eventi IMAPI (percentuale + tempo residuo stimato)
+    setBurning({ jobId: '', phase: 'erase', percent: 0, message: full ? 'Cancellazione completa in corso…' : 'Cancellazione veloce in corso…' });
+    phaseRef.current = 'erase';
     try {
       await api().burn.erase(driveId, full);
       toast('Disco cancellato', 'ok');
+      setBurning(null);
       void scan();
     } catch (e) {
       toast(`Cancellazione fallita: ${e instanceof Error ? e.message : e}`, 'err');
+      setBurning(null);
     } finally {
       setActionBusy(false);
     }
+  };
+
+  // CD-RW: un solo gesto copre la sequenza cancella → attendi → masterizza.
+  // La cancellazione veloce è sufficiente prima di una riscrittura completa;
+  // la full erase resta un'azione manuale per recuperare dischi problematici.
+  const eraseThenBurn = async (kind: 'audio' | 'data') => {
+    if (!drive || actionBusy || burning) return;
+    if (!cdQueue.length) return toast('CD vuoto: aggiungi brani dalla Libreria', 'err');
+    if (kind === 'audio' && overAudio) return toast(`Troppo lungo per Audio CD (${minutes.toFixed(0)} min > ${audioCap})`, 'err');
+    setActionBusy(true);
+    setBurning({ jobId: '', phase: 'erase', percent: 0, message: 'Cancellazione veloce in corso…' });
+    phaseRef.current = 'erase';
+    try {
+      await api().burn.erase(driveId, false);
+      toast('Disco cancellato — avvio la masterizzazione', 'info');
+      void scan();
+    } catch (e) {
+      toast(`Cancellazione fallita: ${e instanceof Error ? e.message : e}`, 'err');
+      setBurning(null);
+      setActionBusy(false);
+      return;
+    }
+    setActionBusy(false);
+    await startBurn(kind, true);
   };
 
   // La scaletta composta per il CD non si perde: diventa una playlist riusabile/esportabile
@@ -125,9 +193,18 @@ export default function CdBuilder() {
     try {
       // Local-first: a PC spento create/add vanno in coda e la playlist
       // compare subito sul telefono (id temporaneo rimappato al drain)
-      const pl = await api().playlists.create(name || 'Il mio CD', 'cd-audio');
-      for (const t of cdQueue) await api().playlists.add(pl.id, t.id);
-      toast(`Scaletta salvata come playlist "${pl.name}"${syncNote()}`, 'ok');
+      const r = await saveCdPlaylist(api().playlists, name || 'Il mio CD', resolveCdPlaylistTracks(cdQueue, useApp.getState().library));
+      if (!r.pl) {
+        toast('Nessun brano della scaletta è presente sul PC — sincronizza prima le copie del telefono', 'err');
+        return;
+      }
+      const misses: string[] = [];
+      if (r.failed) misses.push(`${r.failed === 1 ? '1 brano non aggiunto' : `${r.failed} brani non aggiunti`}`);
+      if (r.skipped) misses.push(`${r.skipped === 1 ? '1 brano non presente sul PC' : `${r.skipped} brani non presenti sul PC`}`);
+      const base = r.added
+        ? `Scaletta salvata come playlist "${r.pl.name}" (${r.added}/${r.total} brani)`
+        : `Playlist "${r.pl.name}" creata, ma nessun brano è stato aggiunto`;
+      toast(`${base}${misses.length ? ` — ${misses.join(', ')}` : ''}${syncNote()}`, r.added === r.total ? 'ok' : r.added ? 'info' : 'err');
     } catch (e) {
       toast(`Salvataggio fallito: ${e instanceof Error ? e.message : e}`, 'err');
     } finally {
@@ -212,12 +289,16 @@ export default function CdBuilder() {
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
           className="bg-panel border border-accent/40 rounded-xl p-4 mb-6 glow">
           <div className="flex items-center gap-3 mb-2">
-            <Flame size={18} className="text-accent" />
+            {burning.phase === 'erase' ? <Eraser size={18} className="text-accent" /> : <Flame size={18} className="text-accent" />}
             <span className="font-medium text-sm">
               {burning.phase === 'prepare' && 'Preparazione…'}
               {burning.phase === 'write' && `Scrittura${burning.currentTrack ? `: ${burning.currentTrack}` : ''}`}
               {burning.phase === 'finalize' && 'Finalizzazione disco…'}
+              {burning.phase === 'erase' && 'Cancellazione disco…'}
             </span>
+            {burning.phase === 'erase' && burning.etaS != null && burning.etaS > 30 && (
+              <span className="text-xs text-dim">~{Math.ceil(burning.etaS / 60)} min rimanenti</span>
+            )}
             {burning.trackIndex != null && <span className="text-xs text-dim">traccia {burning.trackIndex}/{burning.trackCount}</span>}
             <span className="ml-auto text-sm font-bold text-accent">{burning.percent}%</span>
           </div>
@@ -288,14 +369,14 @@ export default function CdBuilder() {
                     : 'Il disco contiene già dati — cancellalo con "Cancella RW" o usa un CD vergine'}
               </div>
             )}
-            <button onClick={() => startBurn('audio')} disabled={!!burning || !mediaReady || !cdQueue.length || overAudio}
+            <button onClick={() => (rewritable ? eraseThenBurn('audio') : startBurn('audio'))} disabled={!!burning || actionBusy || !(mediaReady || rewritable) || !cdQueue.length || overAudio}
               className="w-full py-2.5 rounded-lg bg-accent text-white font-semibold text-sm hover:bg-accent/85 disabled:opacity-50 disabled:grayscale-[.55] disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-all">
-              <Flame size={16} /> Masterizza Audio CD
+              <Flame size={16} /> {rewritable ? 'Cancella e masterizza Audio CD' : 'Masterizza Audio CD'}
             </button>
             <div className="text-[11px] text-dim text-center">CDA classico + CD-Text: titoli e autori sul display dell'autoradio</div>
-            <button onClick={() => startBurn('data')} disabled={!!burning || !mediaReady || !cdQueue.length || overMp3}
+            <button onClick={() => (rewritable ? eraseThenBurn('data') : startBurn('data'))} disabled={!!burning || actionBusy || !(mediaReady || rewritable) || !cdQueue.length || overMp3}
               className="w-full py-2.5 rounded-lg bg-panel2 border border-line text-sm font-medium hover:border-accent disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2">
-              <Disc3 size={16} /> Masterizza CD MP3
+              <Disc3 size={16} /> {rewritable ? 'Cancella e masterizza CD MP3' : 'Masterizza CD MP3'}
             </button>
             <div className="text-[11px] text-dim text-center">File MP3 — solo stereo con supporto MP3</div>
           </div>

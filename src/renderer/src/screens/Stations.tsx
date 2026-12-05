@@ -11,6 +11,7 @@ import type { StationDef, TrackRef } from '../../../shared/types';
 import { cachedAuto, cacheAuto, offlineStation, offlineRadio, cleanTags } from '../offlineRec';
 import { pcGone } from '../remote';
 import { pushBack } from '../backStack';
+import { displayTag } from '../../../shared/taste';
 
 const GROUPS: { id: StationDef['group']; title: string; sub: string }[] = [
   { id: 'per-te', title: 'Fatte per te', sub: 'Cucite sui tuoi gusti: si affinano a ogni ascolto, like e skip' },
@@ -53,7 +54,7 @@ function GenreRadioChip({ tag, i }: { tag: string; i: number }) {
       className="group flex items-center gap-2 px-3.5 py-2 rounded-full bg-panel border border-line
         hover:border-accent hover:bg-accent/10 transition-colors text-sm">
       <AudioLines size={13} className="text-accent2 group-hover:text-accent" />
-      <span className="capitalize">{tag}</span>
+      <span>{displayTag(tag)}</span>
     </motion.button>
   );
 }

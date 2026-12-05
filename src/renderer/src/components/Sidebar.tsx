@@ -226,152 +226,154 @@ export default function Sidebar() {
         </div>
       </div>
       {/* 6 voci: su mobile stanno tutte in una riga, niente scroll nascosto */}
-      <nav ref={navRef} aria-label="Navigazione principale" className="flex-1 space-y-1 px-2 max-md:flex max-md:flex-col max-md:space-y-0 max-md:px-0 max-md:py-0">
-        {/* Mobile: 4 destinazioni principali + "Altro" (foglio con le sezioni).
-            Prima erano 6 icone piatte e Trend/Download/Assistente/Impostazioni
-            non avevano nessuna voce di navigazione. */}
-        <div className="md:hidden flex items-stretch flex-1 px-0.5 py-1">
-          {items.map(({ id, label, icon: Icon }) => {
-            const on = !moreActive && activeId === id;
-            return (
-              <button key={id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(id)} className={itemCls(id, on)}>
-                {/* Pill che scivola sul tab attivo (layoutId = transizione
-                    animata tra le posizioni; su mobile è lei l'evidenziatore) */}
-                {on && <motion.span layoutId="mnav-pill" initial={false}
-                  className="absolute inset-0 rounded-xl md:hidden"
-                  style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
-                <Icon size={18} className={`relative ${on ? 'text-accent' : ''}`} />
-                <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">{label}</span>
-                {id === 'library' && active > 0 && (
-                  <span title={`${active} download in corso`}
-                    className="text-[10px] bg-accent2 text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{active}</span>
-                )}
-              </button>
-            );
-          })}
-          <button data-active={moreActive || sheet ? 1 : 0} aria-current={moreActive ? 'page' : undefined} aria-label="Altro — tutte le funzioni"
-            onClick={() => setSheet((v) => !v)} className={itemCls('cd', moreActive || sheet)}>
-            {(moreActive || sheet) && <motion.span layoutId="mnav-pill" initial={false}
-              className="absolute inset-0 rounded-xl md:hidden"
-              style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
-            <Menu size={18} className={`relative ${moreActive ? 'text-accent' : ''}`} />
-            <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">Altro</span>
-            {(cdCount > 0 || active > 0) && (
-              <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{cdCount + active}</span>
-            )}
-          </button>
-        </div>
-        {/* Foglio "Altro" mobile: sezioni ordinate = stessa dashboard del desktop.
-            Chiusura su backdrop, sul tasto X o quando si sceglie una voce. */}
-        <AnimatePresence>
-          {sheet && (
-            <>
-              <motion.div key="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                onClick={() => setSheet(false)} className="fixed inset-0 z-40 bg-black/60 md:hidden" />
-              <motion.div key="moresheet" role="dialog" aria-modal="true" aria-label="Altre funzioni"
-                initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 32, stiffness: 320 }}
-                className="fixed inset-x-0 bottom-0 z-50 md:hidden bg-panel border-t border-line rounded-t-3xl max-h-[76dvh] overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+12px)]">
-                <div className="w-10 h-1 rounded-full bg-line/60 mx-auto mt-2.5" />
-                <div className="px-5 pt-2.5 pb-1 flex items-center justify-between">
-                  <span className="font-semibold text-[15px]">Altro</span>
-                  <button onClick={() => setSheet(false)} aria-label="Chiudi" className="w-9 h-9 flex items-center justify-center rounded-xl text-dim hover:text-txt hover:bg-panel2 transition-colors"><X size={18} /></button>
-                </div>
-                <button onClick={() => go('settings')}
-                  className="mx-4 mb-2 w-[calc(100%-2rem)] flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-panel2/60 border border-line text-left">
-                  <span className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-                    style={{ background: me?.color ?? '#2dd4bf' }}>
-                    {(me?.name ?? '?')[0].toUpperCase()}
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-medium truncate">{me?.name ?? 'Profilo'}</span>
-                    <span className="block text-[11px] text-dim">Profili e impostazioni</span>
-                  </span>
-                  <ChevronRight size={16} className="text-dim shrink-0" />
+      <div className="sidebar-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        <nav ref={navRef} aria-label="Navigazione principale" className="flex-1 space-y-1 px-2 max-md:flex max-md:flex-col max-md:space-y-0 max-md:px-0 max-md:py-0">
+          {/* Mobile: 4 destinazioni principali + "Altro" (foglio con le sezioni).
+              Prima erano 6 icone piatte e Trend/Download/Assistente/Impostazioni
+              non avevano nessuna voce di navigazione. */}
+          <div className="md:hidden flex items-stretch flex-1 px-0.5 py-1">
+            {items.map(({ id, label, icon: Icon }) => {
+              const on = !moreActive && activeId === id;
+              return (
+                <button key={id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(id)} className={itemCls(id, on)}>
+                  {/* Pill che scivola sul tab attivo (layoutId = transizione
+                      animata tra le posizioni; su mobile è lei l'evidenziatore) */}
+                  {on && <motion.span layoutId="mnav-pill" initial={false}
+                    className="absolute inset-0 rounded-xl md:hidden"
+                    style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
+                  <Icon size={18} className={`relative ${on ? 'text-accent' : ''}`} />
+                  <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">{label}</span>
+                  {id === 'library' && active > 0 && (
+                    <span title={`${active} download in corso`}
+                      className="text-[10px] bg-accent2 text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{active}</span>
+                  )}
                 </button>
-                {MORE_SECTIONS.map((sec) => {
-                  const rows = sec.rows.filter((r) => !(isStandalone() && r.id === 'cd'));
-                  if (!rows.length) return null;
-                  return (
-                    <div key={sec.title} className="px-4 pt-3">
-                      <div className="px-3 pb-1.5 text-[10px] font-bold text-dim uppercase tracking-wider">{sec.title}</div>
-                      {rows.map((r) => {
-                        const on = screen === r.id;
-                        const b = r.id === 'cd' ? cdCount : r.id === 'downloads' ? active : 0;
+              );
+            })}
+            <button data-active={moreActive || sheet ? 1 : 0} aria-current={moreActive ? 'page' : undefined} aria-label="Altro — tutte le funzioni"
+              onClick={() => setSheet((v) => !v)} className={itemCls('cd', moreActive || sheet)}>
+              {(moreActive || sheet) && <motion.span layoutId="mnav-pill" initial={false}
+                className="absolute inset-0 rounded-xl md:hidden"
+                style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-accent) 16%, transparent)' }} />}
+              <Menu size={18} className={`relative ${moreActive ? 'text-accent' : ''}`} />
+              <span className="relative flex-1 text-left max-md:flex-none max-md:text-center max-md:leading-none truncate max-md:max-w-full">Altro</span>
+              {(cdCount > 0 || active > 0) && (
+                <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold max-md:absolute max-md:top-0.5 max-md:right-1/2 max-md:translate-x-4">{cdCount + active}</span>
+              )}
+            </button>
+          </div>
+          {/* Foglio "Altro" mobile: sezioni ordinate = stessa dashboard del desktop.
+              Chiusura su backdrop, sul tasto X o quando si sceglie una voce. */}
+          <AnimatePresence>
+            {sheet && (
+              <>
+                <motion.div key="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  onClick={() => setSheet(false)} className="fixed inset-0 z-40 bg-black/60 md:hidden" />
+                <motion.div key="moresheet" role="dialog" aria-modal="true" aria-label="Altre funzioni"
+                  initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+                  className="fixed inset-x-0 bottom-0 z-50 md:hidden bg-panel border-t border-line rounded-t-3xl max-h-[76dvh] overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+12px)]">
+                  <div className="w-10 h-1 rounded-full bg-line/60 mx-auto mt-2.5" />
+                  <div className="px-5 pt-2.5 pb-1 flex items-center justify-between">
+                    <span className="font-semibold text-[15px]">Altro</span>
+                    <button onClick={() => setSheet(false)} aria-label="Chiudi" className="w-9 h-9 flex items-center justify-center rounded-xl text-dim hover:text-txt hover:bg-panel2 transition-colors"><X size={18} /></button>
+                  </div>
+                  <button onClick={() => go('settings')}
+                    className="mx-4 mb-2 w-[calc(100%-2rem)] flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-panel2/60 border border-line text-left">
+                    <span className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                      style={{ background: me?.color ?? '#2dd4bf' }}>
+                      {(me?.name ?? '?')[0].toUpperCase()}
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-medium truncate">{me?.name ?? 'Profilo'}</span>
+                      <span className="block text-[11px] text-dim">Profili e impostazioni</span>
+                    </span>
+                    <ChevronRight size={16} className="text-dim shrink-0" />
+                  </button>
+                  {MORE_SECTIONS.map((sec) => {
+                    const rows = sec.rows.filter((r) => !(isStandalone() && r.id === 'cd'));
+                    if (!rows.length) return null;
+                    return (
+                      <div key={sec.title} className="px-4 pt-3">
+                        <div className="px-3 pb-1.5 text-[10px] font-bold text-dim uppercase tracking-wider">{sec.title}</div>
+                        {rows.map((r) => {
+                          const on = screen === r.id;
+                          const b = r.id === 'cd' ? cdCount : r.id === 'downloads' ? active : 0;
+                          return (
+                            <button key={r.id} onClick={() => go(r.id)} aria-current={on ? 'page' : undefined}
+                              className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-xl text-left transition-colors ${on ? 'text-accent bg-panel2/80' : 'text-txt hover:bg-panel2/60'}`}>
+                              <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${on ? 'bg-accent/20 text-accent' : 'bg-panel2 text-dim'}`}>
+                                <r.icon size={17} />
+                              </span>
+                              <span className="flex-1 min-w-0 text-[14px] font-medium truncate">{r.label}</span>
+                              {b > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{b}</span>}
+                              <ChevronRight size={15} className="text-dim/60 shrink-0" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>
+          {/* Desktop: dashboard a gruppi espandibili (stato in mh-nav-groups).
+              Senza PC il masterizzatore non esiste: "CD" sparisce dal gruppo Crea. */}
+          <div className="max-md:hidden space-y-1">
+            {GROUPS.map((g) => {
+              const kids = g.kids.filter((k) => !(isStandalone() && k.id === 'cd'));
+              if (!kids.length) return null;
+              const gActive = GROUP_OF[screen] === g.id;
+              const badge = g.id === 'create' ? cdCount : g.id === 'collect' ? active : 0;
+              if (kids.length === 1) { // voce singola/piatta: niente chevron
+                const k = kids[0];
+                const on = screen === k.id || (g.id === 'home' && (screen === 'home' || screen === 'settings'));
+                return (
+                  <button key={g.id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(k.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-colors ${on ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
+                    <k.icon size={18} className={on ? 'text-accent' : ''} />
+                    <span className="flex-1 text-left truncate">{g.id === 'home' ? g.label : k.label}</span>
+                    {badge > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{badge}</span>}
+                  </button>
+                );
+              }
+              const isOpen = open[g.id] !== false; // dashboard: aperto di default, si comprime
+              return (
+                <div key={g.id}>
+                  <div className={`group/nav w-full flex items-center rounded-xl text-[13px] font-medium transition-colors ${gActive ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
+                    <button onClick={() => nav(kids[0].id)} className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 text-left">
+                      <g.icon size={18} className={gActive ? 'text-accent' : ''} />
+                      <span className="flex-1 text-left truncate">{g.label}</span>
+                      {!isOpen && badge > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{badge}</span>}
+                    </button>
+                    <button onClick={() => setOpen((o) => ({ ...o, [g.id]: !isOpen }))} aria-label={isOpen ? `Comprimi ${g.label}` : `Espandi ${g.label}`} aria-expanded={isOpen}
+                      className="w-8 h-8 mr-1 flex items-center justify-center rounded-lg text-dim hover:text-txt hover:bg-panel transition-colors shrink-0">
+                      <ChevronDown size={14} className={`transition-transform duration-200 ${isOpen ? '' : '-rotate-90'}`} />
+                    </button>
+                  </div>
+                  {isOpen && (
+                    <div className="mt-0.5 ml-[22px] pl-3 border-l border-line space-y-0.5">
+                      {kids.map((k) => {
+                        const on = screen === k.id;
+                        const kb = k.id === 'cd' ? cdCount : k.id === 'downloads' ? active : 0;
                         return (
-                          <button key={r.id} onClick={() => go(r.id)} aria-current={on ? 'page' : undefined}
-                            className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-xl text-left transition-colors ${on ? 'text-accent bg-panel2/80' : 'text-txt hover:bg-panel2/60'}`}>
-                            <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${on ? 'bg-accent/20 text-accent' : 'bg-panel2 text-dim'}`}>
-                              <r.icon size={17} />
-                            </span>
-                            <span className="flex-1 min-w-0 text-[14px] font-medium truncate">{r.label}</span>
-                            {b > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{b}</span>}
-                            <ChevronRight size={15} className="text-dim/60 shrink-0" />
+                          <button key={k.id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(k.id)}
+                            className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[12.5px] transition-colors ${on ? 'text-accent bg-panel2/70' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
+                            <k.icon size={14} />
+                            <span className="flex-1 text-left truncate">{k.label}</span>
+                            {kb > 0 && <span className="text-[10px] bg-accent2 text-white rounded-full px-1.5 py-0.5 font-bold">{kb}</span>}
                           </button>
                         );
                       })}
                     </div>
-                  );
-                })}
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
-        {/* Desktop: dashboard a gruppi espandibili (stato in mh-nav-groups).
-            Senza PC il masterizzatore non esiste: "CD" sparisce dal gruppo Crea. */}
-        <div className="max-md:hidden space-y-1">
-          {GROUPS.map((g) => {
-            const kids = g.kids.filter((k) => !(isStandalone() && k.id === 'cd'));
-            if (!kids.length) return null;
-            const gActive = GROUP_OF[screen] === g.id;
-            const badge = g.id === 'create' ? cdCount : g.id === 'collect' ? active : 0;
-            if (kids.length === 1) { // voce singola/piatta: niente chevron
-              const k = kids[0];
-              const on = screen === k.id || (g.id === 'home' && (screen === 'home' || screen === 'settings'));
-              return (
-                <button key={g.id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(k.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-colors ${on ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
-                  <k.icon size={18} className={on ? 'text-accent' : ''} />
-                  <span className="flex-1 text-left truncate">{g.id === 'home' ? g.label : k.label}</span>
-                  {badge > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{badge}</span>}
-                </button>
-              );
-            }
-            const isOpen = open[g.id] !== false; // dashboard: aperto di default, si comprime
-            return (
-              <div key={g.id}>
-                <div className={`group/nav w-full flex items-center rounded-xl text-[13px] font-medium transition-colors ${gActive ? 'text-accent' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
-                  <button onClick={() => nav(kids[0].id)} className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 text-left">
-                    <g.icon size={18} className={gActive ? 'text-accent' : ''} />
-                    <span className="flex-1 text-left truncate">{g.label}</span>
-                    {!isOpen && badge > 0 && <span className="text-[10px] bg-accent text-white rounded-full px-1.5 py-0.5 font-bold">{badge}</span>}
-                  </button>
-                  <button onClick={() => setOpen((o) => ({ ...o, [g.id]: !isOpen }))} aria-label={isOpen ? `Comprimi ${g.label}` : `Espandi ${g.label}`} aria-expanded={isOpen}
-                    className="w-8 h-8 mr-1 flex items-center justify-center rounded-lg text-dim hover:text-txt hover:bg-panel transition-colors shrink-0">
-                    <ChevronDown size={14} className={`transition-transform duration-200 ${isOpen ? '' : '-rotate-90'}`} />
-                  </button>
+                  )}
                 </div>
-                {isOpen && (
-                  <div className="mt-0.5 ml-[22px] pl-3 border-l border-line space-y-0.5">
-                    {kids.map((k) => {
-                      const on = screen === k.id;
-                      const kb = k.id === 'cd' ? cdCount : k.id === 'downloads' ? active : 0;
-                      return (
-                        <button key={k.id} data-active={on ? 1 : 0} aria-current={on ? 'page' : undefined} onClick={() => nav(k.id)}
-                          className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[12.5px] transition-colors ${on ? 'text-accent bg-panel2/70' : 'text-dim hover:text-txt hover:bg-panel2/60'}`}>
-                          <k.icon size={14} />
-                          <span className="flex-1 text-left truncate">{k.label}</span>
-                          {kb > 0 && <span className="text-[10px] bg-accent2 text-white rounded-full px-1.5 py-0.5 font-bold">{kb}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </nav>
-      <LibrarySection />
+              );
+            })}
+          </div>
+        </nav>
+        <LibrarySection />
+      </div>
       <UserChip />
     </div>
   );

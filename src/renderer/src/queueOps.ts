@@ -8,10 +8,39 @@ import { trackKey } from '../../shared/taste';
 
 type QT = TrackRef & { local?: boolean };
 
+/**
+ * Contesto stazione dopo un play: le righe stazione (radio===true) prendono il
+ * contesto della stazione aperta; l'avanzamento dentro la stessa reference di
+ * coda (next/playAt/skip) conserva quello corrente; una lista nuova lo azzera.
+ */
+export function stationCtxForPlay({ prev, radio, sameQueue, selectedCtx }: {
+  prev?: string;
+  radio?: boolean;
+  sameQueue: boolean;
+  selectedCtx?: string;
+}): string | undefined {
+  if (radio === true) return selectedCtx ?? prev;
+  return sameQueue ? prev : undefined;
+}
+
 /** Posizione di un brano in coda: dedup su videoId O chiave artist|title. */
 export function queueIndexOf(queue: QT[], t: QT): number {
   const k = trackKey(t.artist, t.title);
   return queue.findIndex((x) => x.videoId === t.videoId || trackKey(x.artist, x.title) === k);
+}
+
+/**
+ * Append di una continuazione radio: il brano da suonare è il PRIMO fresco,
+ * cioè alla lunghezza della coda pre-concat — in shuffle l'indice corrente può
+ * essere ovunque e queueIndex+1 punterebbe a un brano vecchio. Il trim lascia
+ * al massimo 25 brani di cronologia dietro quel primo fresco.
+ */
+export function appendRadioFresh(queue: QT[], queueIndex: number, fresh: QT[]): { queue: QT[]; queueIndex: number } {
+  if (!fresh.length) return { queue, queueIndex };
+  const full = [...queue, ...fresh];
+  const target = queue.length;
+  const drop = Math.max(0, target - 25);
+  return { queue: drop ? full.slice(drop) : full, queueIndex: target - drop };
 }
 
 /**

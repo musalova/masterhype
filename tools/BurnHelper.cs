@@ -38,6 +38,55 @@ interface IDiscFormat2TrackAtOnce
     void CancelAddTrack();
 }
 
+// --- Progress reale della cancellazione CD-RW ---
+// EraseMedia() e' una chiamata BLOCCANTE (fino a 40 min per la full erase):
+// l'unico modo di sapere a che punto e' il drive e' il connection point
+// DDiscFormat2EraseEvents, che IMAPI notifica con elapsed/total in secondi.
+[ComImport, Guid("2735413A-7F64-5B0F-8F00-5D77AFBE261E"),
+ InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+interface DDiscFormat2EraseEvents
+{
+    [DispId(512)]
+    void Update([MarshalAs(UnmanagedType.IDispatch)] object sender, int elapsedSeconds, int estimatedTotalSeconds);
+}
+
+[ComImport, Guid("B196B284-BAB4-101A-B69C-00AA00341D07"),
+ InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IConnectionPointContainer
+{
+    void EnumConnectionPoints([MarshalAs(UnmanagedType.IUnknown)] out object ppEnum);
+    void FindConnectionPoint(ref Guid riid, out IConnectionPoint ppCP);
+}
+
+[ComImport, Guid("B196B286-BAB4-101A-B69C-00AA00341D07"),
+ InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IConnectionPoint
+{
+    void GetConnectionInterface(out Guid pIID);
+    void GetConnectionPointContainer(out IConnectionPointContainer ppCPC);
+    void Advise([MarshalAs(UnmanagedType.IUnknown)] object pUnkSink, out int pdwCookie);
+    void Unadvise(int dwCookie);
+    void EnumConnections([MarshalAs(UnmanagedType.IUnknown)] out object ppEnum);
+}
+
+// Sink eventi erase: percentuale reale elapsed/total + tempo residuo stimato.
+// Una riga JSON solo quando la percentuale cambia (la full erase aggiorna ~1Hz,
+// inondare stdout non serve).
+class EraseSink : DDiscFormat2EraseEvents
+{
+    private int lastPct = -1;
+    public void Update(object sender, int elapsedSeconds, int estimatedTotalSeconds)
+    {
+        int pct = estimatedTotalSeconds > 0 ? (int)((long)elapsedSeconds * 100 / estimatedTotalSeconds) : 0;
+        if (pct > 99) pct = 99; // il 100 lo manda solo il 'done' a EraseMedia tornata
+        if (pct == lastPct) return;
+        lastPct = pct;
+        int left = Math.Max(0, estimatedTotalSeconds - elapsedSeconds);
+        Json.Line("{\"phase\":\"erase\",\"percent\":" + pct + ",\"etaS\":" + left +
+            ",\"message\":\"Cancellazione in corso\"}");
+    }
+}
+
 // IStream che legge un file e conta i byte -> progress reale durante la scrittura.
 class CountingStream : IStream
 {
@@ -930,8 +979,27 @@ class Program
         fmt.Recorder = rec;
         fmt.ClientName = "MasterHype";
         fmt.FullErase = full;
-        Json.Line("{\"phase\":\"write\",\"percent\":50,\"message\":\"Cancellazione in corso\"}");
-        fmt.EraseMedia();
+        Json.Line("{\"phase\":\"erase\",\"percent\":0,\"message\":\"Cancellazione in corso\"}");
+        // Progress reale via connection point. Se l'aggancio fallisce la
+        // cancellazione funziona comunque: resta solo il messaggio statico.
+        IConnectionPoint cp = null;
+        int cookie = 0;
+        try
+        {
+            IConnectionPointContainer cpc = (IConnectionPointContainer)fmt;
+            Guid iid = typeof(DDiscFormat2EraseEvents).GUID;
+            cpc.FindConnectionPoint(ref iid, out cp);
+            if (cp != null) cp.Advise(new EraseSink(), out cookie);
+        }
+        catch { cp = null; cookie = 0; }
+        try
+        {
+            fmt.EraseMedia();
+        }
+        finally
+        {
+            if (cp != null && cookie != 0) { try { cp.Unadvise(cookie); } catch { } }
+        }
         Json.Line("{\"phase\":\"done\",\"percent\":100}");
         return 0;
     }

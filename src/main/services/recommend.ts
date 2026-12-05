@@ -7,7 +7,7 @@ import { getDb } from '../db';
 import { mapLimit } from './util';
 import type { TrackRef, SuggestedTrack, AssistantRequest, AssistantResult, StationDef } from '../../shared/types';
 import { STATIONS } from '../../shared/types';
-import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle } from '../../shared/taste';
+import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle, type JunkFilterOpts } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 export { parsePrompt }; // re-export: i test e ipc lo importano da qui
 
@@ -23,6 +23,15 @@ export function rankSearchResults(u: number, q: string, songs: TrackRef[]): Trac
   const aw = new Map(tasteProfile(u, 'artist').map((r) => [r.value, r.weight]));
   const tw = new Map(tasteProfile(u, 'tag').concat(tasteProfile(u, 'genre')).map((r) => [r.value, r.weight]));
   const aff = trackAffinity(u);
+  // Possesso esplicito: un risultato già in libreria sale sopra le copie
+  // YouTube equivalenti. Match per videoId (stessa fonte) e titolo-base
+  // (remaster/live/ripubblicazioni — stessa chiave fuzzy del motore).
+  const ownedKeys = new Set<string>();
+  const ownedVids = new Set<string>();
+  for (const x of listTracks(u)) {
+    ownedKeys.add(baseKey(x.artist, x.title));
+    if (x.videoId) ownedVids.add(x.videoId);
+  }
   const nq = norm(q);
   const asks = (a: string) => {
     const na = norm(a);
@@ -34,6 +43,7 @@ export function rankSearchResults(u: number, q: string, songs: TrackRef[]): Trac
     if (aW > 0) s += Math.min(6, aW) * 2;           // artisti amati su
     else if (aW < 0 && !asks(t.artist)) s += aW * 3; // disliked giù (se non li cerchi)
     const k = baseKey(t.artist ?? '', t.title ?? '');
+    if (ownedVids.has(t.videoId) || ownedKeys.has(k)) s += 5;
     const a = aff.get(k) ?? 0;
     if (a > 0) s += Math.min(4, a);                  // brano già amato su
     else if (a < 0 && !nq.includes(norm(t.title))) s += a; // skip ripetuti giù (se non cerchi quel titolo)
@@ -85,32 +95,54 @@ const tasteMap = (rows: { value: string; weight: number }[], n: (s: string) => s
   return m;
 };
 
-function addCand(map: Map<string, Candidate>, title: string, artist: string, source: string, extra?: Partial<Candidate>): void {
+// Fonti catalogo: qui l'artista è già risolto/verificato da Deezer, Last.fm o
+// Spotify — una parola-tema o un suffisso ambiguo non basta più a chiamarlo
+// "canale compilation". Le fonti YouTube nude ('query', 'upn', 'ytmusic')
+// restano non verificate finché gusti/tag non dicono altro.
+const VERIFIED_CAND_SOURCES = new Set(['deezer', 'lastfm', 'tag', 'tagtracks', 'seed', 'similar', 'rel', 'tilt', 'new', 'chart']);
+type AddCandExtra = Partial<Candidate> & { taste?: TasteCtx; verifiedArtist?: boolean };
+
+// Vista compatta dei segnali personali per il filtro anti-compilation: il like
+// vince sempre sulla blacklist. L'affinità è indicizzata su titolo base, ma
+// proviamo prima la chiave completa per compatibilità con righe storiche.
+const junkAffinity = (t: TasteCtx, artist: string, title: string): number =>
+  t.affinity.get(key(artist, title)) ?? t.affinity.get(baseKey(artist, title)) ?? 0;
+const junkOptsFor = (t: TasteCtx | undefined, artist: string, title: string, verifiedArtist: boolean): JunkFilterOpts => ({
+  artistWeight: t?.artistW.get(norm(artist)) ?? 0,
+  trackWeight: t ? junkAffinity(t, artist, title) : 0,
+  verifiedArtist,
+});
+const sourcesVerified = (sources: Iterable<string>): boolean => [...sources].some((s) => VERIFIED_CAND_SOURCES.has(s));
+const candVerified = (c: Candidate): boolean => sourcesVerified(c.sources);
+
+function addCand(map: Map<string, Candidate>, title: string, artist: string, source: string, extra?: AddCandExtra): void {
   // Titolo pulito alla fonte: "(Official Video)"/"Artista - Titolo" sporcano
   // chiave di dedup, query di resolve e display — cleanTitle è idempotente.
   title = cleanTitle(title, artist);
   // Senza artista reale il candidato non è punteggiabile (né gusto né tag) e
   // in scaletta si vede come "Sconosciuto" — meglio non averlo.
   if (!title || !artist || norm(artist) === 'sconosciuto') return;
-  // Canali-compilation/megamix YouTube ("THE GYM BEATS", "Jazz and Blues
-  // Experience"): in scaletta sono degrado grave — mai candidati.
-  if (junkTrack(artist, title, extra?.durationS)) return;
+  const { taste, verifiedArtist, ...fields } = extra ?? {};
+  // Canali-compilation/megamix YouTube: filtrati presto, ma col contesto —
+  // artista verificato dalla fonte o peso positivo nel profilo non sono spam.
+  const verified = verifiedArtist ?? VERIFIED_CAND_SOURCES.has(source);
+  if (junkTrack(artist, title, fields.durationS, junkOptsFor(taste, artist, title, verified))) return;
   const k = key(artist, title);
   const c = map.get(k);
   if (c) {
     c.sources.add(source);
     if ((extra?.sim ?? 0) > (c.sim ?? 0)) c.sim = extra!.sim;
     if (extra?.rank != null && (c.rank == null || extra.rank < c.rank)) c.rank = extra.rank;
-  } else map.set(k, { key: k, title, artist, sources: new Set([source]), ...extra });
+  } else map.set(k, { key: k, title, artist, sources: new Set([source]), ...fields });
 }
 
-async function candidatesFromArtist(artist: string, map: Map<string, Candidate>): Promise<void> {
+async function candidatesFromArtist(artist: string, map: Map<string, Candidate>, taste?: TasteCtx): Promise<void> {
   // Simili via Deezer + Last.fm
   const [dz, lf] = await Promise.all([deezerRelatedArtists(artist), lastfmSimilarArtists(artist)]);
   const similar = [...new Set([...dz, ...lf])].slice(0, 10);
   await mapLimit(similar, 5, async (sim) => {
     const tops = await deezerArtistTop(sim);
-    for (const t of tops.slice(0, 5)) addCand(map, t.title, t.artist, 'deezer');
+    for (const t of tops.slice(0, 5)) addCand(map, t.title, t.artist, 'deezer', { taste });
   });
 }
 
@@ -192,10 +224,14 @@ function trackAff(t: TasteCtx, artist: string, title: string): number {
 
 // Risolve i videoId mancanti via ricerca YT Music con CACHE persistente
 // (tabella vid_cache): una stazione già generata non ripaga le ricerche.
-// video_id='' = cache negativa (TTL corta): i brani che YT non risolve non
-// vengono ri-cercati a ogni apertura.
+// video_id='' = cache negativa (TTL corta) SOLO per una ricerca completata
+// senza match: timeout/errori sono "non risposto", non "non trovato", e non
+// devono seppellire il brano per giorni sotto rete lenta/throttling.
 const VID_TTL_MS = 14 * 86_400_000;
 const VID_TTL_NEG_MS = 2 * 86_400_000;
+type VidSearchOutcome =
+  | { settled: true; best?: TrackRef }
+  | { settled: false; reason: 'timeout' | 'error' };
 
 async function resolveVideoIds(cands: Candidate[], limit: number, budgetMs = 20000): Promise<void> {
   const missing = cands.filter((c) => !c.videoId).slice(0, limit);
@@ -226,22 +262,49 @@ async function resolveVideoIds(cands: Candidate[], limit: number, budgetMs = 200
       // Timeout duro per-item: una searchSongs che pende (parser Innertube in
       // stallo, continuation infinita) non deve poter congelare il batch —
       // il candidato resta senza videoId e viene scartato a valle.
-      const best = await Promise.race([
-        searchSongs(`${c.artist} ${c.title}`).then((r) => r[0]).catch(() => undefined),
-        new Promise<undefined>((r) => setTimeout(r, 18000)),
+      const outcome: VidSearchOutcome = await Promise.race([
+        searchSongs(`${c.artist} ${c.title}`)
+          .then((r): VidSearchOutcome => ({ settled: true, best: r[0] }))
+          .catch((): VidSearchOutcome => ({ settled: false, reason: 'error' })),
+        new Promise<VidSearchOutcome>((r) => setTimeout(() => r({ settled: false, reason: 'timeout' }), 18000)),
       ]);
-      dbg(`${c.artist} – ${c.title}: ${((Date.now() - t0) / 1000).toFixed(1)}s ${best ? 'OK' : 'vuoto'}`);
-      if (best && artistMatches(c.artist, best.artist)) {
-        c.videoId = best.videoId; c.thumbnail = best.thumbnail; c.durationS = best.durationS;
+      if (!outcome.settled) {
+        // Rete lenta/throttling/parser in stallo: esito ignoto. Mai scriverlo
+        // come negativo persistente — al prossimo giro si riprova.
+        dbg(`${c.artist} – ${c.title}: ${((Date.now() - t0) / 1000).toFixed(1)}s ${outcome.reason} (no cache)`);
+      } else {
+        const best = outcome.best;
+        dbg(`${c.artist} – ${c.title}: ${((Date.now() - t0) / 1000).toFixed(1)}s ${best ? 'OK' : 'vuoto'}`);
+        if (best && artistMatches(c.artist, best.artist)) {
+          c.videoId = best.videoId; c.thumbnail = best.thumbnail; c.durationS = best.durationS;
+        }
+        ins.run(c.key, c.videoId ?? '', c.thumbnail ?? null, c.durationS ?? null, now);
       }
-      ins.run(c.key, c.videoId ?? '', c.thumbnail ?? null, c.durationS ?? null, now);
     } catch (e) { dbg(`${c.artist} – ${c.title}: ERR ${((Date.now() - t0) / 1000).toFixed(1)}s ${String(e).slice(0, 80)}`); }
     if (++done % 8 === 0) dbg(`${done}/${todo.length} @${((Date.now() - deadline + budgetMs) / 1000).toFixed(0)}s`);
   });
 }
 
+// Shelf/assistente: cap duro per artista — un solo nome non può occupare
+// tutta la proposta anche quando le fonti lo restituiscono molte volte.
+const SUGGEST_ARTIST_CAP = 3;
+const capPerArtist = <T>(rows: T[], artistOf: (x: T) => string, cap = SUGGEST_ARTIST_CAP): T[] => {
+  const counts = new Map<string, number>();
+  return rows.filter((x) => {
+    const a = norm(artistOf(x));
+    const n = counts.get(a) ?? 0;
+    if (n >= cap) return false;
+    counts.set(a, n + 1);
+    return true;
+  });
+};
+
 export async function suggest(u: number, limit = 25): Promise<SuggestedTrack[]> {
-  const artists = tasteProfile(u, 'artist').slice(0, 6).map((r) => r.value);
+  const t = tasteCtx(u);
+  // Solo gli artisti POSITIVI sono semi: i disliked restano filtri/blocchi,
+  // non evidenza di ciò che piace. Se il profilo ha soli pesi negativi è
+  // come non avere un profilo: vale il cold start.
+  const artists = tasteProfile(u, 'artist').filter((r) => r.weight > 0).slice(0, 6).map((r) => r.value);
   const lib = listTracks(u).filter((t) => t.liked).slice(0, 4);
   const remote = remoteLikes(u).slice(0, 4);
   const map = new Map<string, Candidate>();
@@ -252,20 +315,23 @@ export async function suggest(u: number, limit = 25): Promise<SuggestedTrack[]> 
       charts(getSettings().country).catch(() => [] as TrackRef[]),
       deezerChart().catch(() => [] as { title: string; artist: string; rank: number; cover?: string }[]),
     ]);
-    for (const t of ytChart) {
-      addCand(map, t.title, t.artist, 'ytmusic', { videoId: t.videoId, thumbnail: t.thumbnail, durationS: t.durationS });
+    for (const tr of ytChart) {
+      addCand(map, tr.title, tr.artist, 'ytmusic', { videoId: tr.videoId, thumbnail: tr.thumbnail, durationS: tr.durationS, taste: t });
     }
-    for (const t of dzChart) addCand(map, t.title, t.artist, 'deezer');
+    for (const tr of dzChart) addCand(map, tr.title, tr.artist, 'deezer', { taste: t });
     const owned = new Set(listTracks(u).map((t) => baseKey(t.artist, t.title)));
-    const cands = [...map.values()].filter((x) => !owned.has(baseKey(x.artist, x.title)));
+    const cands = [...map.values()].filter((x) =>
+      !owned.has(baseKey(x.artist, x.title)) &&
+      !t.negKeys.has(baseKey(x.artist, x.title)) &&
+      !t.recentKeys.has(baseKey(x.artist, x.title)));
     await resolveVideoIds(cands, limit * 2);
     const out: SuggestedTrack[] = [];
-    for (const c of cands) {
+    for (const c of capPerArtist(cands, (x) => x.artist)) {
       if (out.length >= limit) break;
       if (!c.videoId) continue;
       out.push({
         videoId: c.videoId, title: c.title, artist: c.artist, thumbnail: c.thumbnail, durationS: c.durationS,
-        source: 'ytmusic', score: 0.5,
+        source: 'ytmusic', score: 0.5, verifiedArtist: candVerified(c),
         reason: `in classifica su ${[...c.sources].map(s => s === 'ytmusic' ? 'YT Music' : s).join(' + ')}`,
         sources: [...c.sources],
       });
@@ -278,32 +344,36 @@ export async function suggest(u: number, limit = 25): Promise<SuggestedTrack[]> 
     ...remote.map((r) => ({ videoId: r.videoId, artist: r.artist, title: r.title }))].slice(0, 5);
 
   // 1) Correlati YouTube Music dai preferiti — locali E remoti (in parallelo)
-  await mapLimit(seeds.filter((s) => s.videoId), 3, async (t) => {
+  await mapLimit(seeds.filter((s) => s.videoId), 3, async (seed) => {
     try {
-      for (const r of await upNext(t.videoId)) {
-        addCand(map, r.title, r.artist, 'ytmusic', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS });
+      for (const r of await upNext(seed.videoId)) {
+        addCand(map, r.title, r.artist, 'ytmusic', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS, taste: t });
       }
     } catch { /* seed fallito, continua */ }
   });
 
   // 2) Artisti simili (Deezer + Last.fm) dai top artisti del profilo (in parallelo)
-  await mapLimit(artists.slice(0, 4), 3, (a) => candidatesFromArtist(a, map));
+  await mapLimit(artists.slice(0, 4), 3, (a) => candidatesFromArtist(a, map, t));
 
   // 3) Last.fm track.getSimilar sui preferiti (locali + remoti)
-  await mapLimit(seeds.slice(0, 4), 3, async (t) => {
-    for (const s of await lastfmSimilarTracks(t.artist, t.title)) {
-      addCand(map, s.title, s.artist, 'lastfm');
+  await mapLimit(seeds.slice(0, 4), 3, async (seed) => {
+    for (const s of await lastfmSimilarTracks(seed.artist, seed.title)) {
+      addCand(map, s.title, s.artist, 'lastfm', { taste: t });
     }
   });
 
-  // Rimuovi ciò che è già in libreria e ciò che salti di proposito (skip > play).
-  // Titolo BASE: un remaster/live non aggira né lo skip né l'ownership.
-  const t = tasteCtx(u);
+  // Rimuovi ciò che è già in libreria, ciò che salti di proposito e ciò che
+  // hai appena ascoltato. Titolo BASE: un remaster/live non aggira i filtri.
   const owned = new Set(listTracks(u).map((x) => baseKey(x.artist, x.title)));
-  const cands = [...map.values()].filter((c) => !owned.has(baseKey(c.artist, c.title)) && !t.negKeys.has(baseKey(c.artist, c.title)));
+  const cands = [...map.values()].filter((c) =>
+    !owned.has(baseKey(c.artist, c.title)) &&
+    !t.negKeys.has(baseKey(c.artist, c.title)) &&
+    !t.recentKeys.has(baseKey(c.artist, c.title)));
 
-  // Scoring: pesi artista possono essere negativi (skip/unlike) -> penalità
-  const scored = await mapLimit(cands.slice(0, 60), 8, async (c) => {
+  // Scoring: pesi artista possono essere negativi (skip/unlike) -> penalità.
+  // Il budget tiene il doppio del cap finale: riserve se un videoId non si
+  // risolve, senza che un artista occupi tutte le 60 valutazioni.
+  const scored = await mapLimit(capPerArtist(cands, (c) => c.artist, SUGGEST_ARTIST_CAP * 2).slice(0, 60), 8, async (c) => {
     const w = t.artistW.get(norm(c.artist)) ?? 0;
     if (artistWeightBlocked(w)) return { c, score: -1, tags: [] as string[] }; // artista bloccato: sottozero
     const aAff = w / t.maxA;
@@ -318,7 +388,7 @@ export async function suggest(u: number, limit = 25): Promise<SuggestedTrack[]> 
   scored.sort((a, b) => b.score - a.score);
 
   // Risolvi videoId mancanti per i top candidati (in parallelo)
-  const top = scored.filter((s) => s.score >= 0).slice(0, limit * 2);
+  const top = capPerArtist(scored.filter((s) => s.score >= 0), (s) => s.c.artist).slice(0, limit * 2);
   await resolveVideoIds(top.map((s) => s.c), limit * 2);
 
   const out: SuggestedTrack[] = [];
@@ -330,6 +400,7 @@ export async function suggest(u: number, limit = 25): Promise<SuggestedTrack[]> 
       videoId: c.videoId, title: c.title, artist: c.artist,
       thumbnail: c.thumbnail, durationS: c.durationS,
       source: 'ytmusic', score, reason: buildReason(c, srcList, tags), sources: srcList,
+      verifiedArtist: candVerified(c),
     });
   }
   return out;
@@ -349,6 +420,7 @@ function buildReason(c: Candidate, sources: string[], tags: string[]): string {
 // VIBE_TAGS vive in shared/promptParse.ts — fonte unica PC+telefono.
 export async function assistant(u: number, req: AssistantRequest): Promise<AssistantResult> {
   const pool = await suggest(u, 80);
+  const taste = tasteCtx(u);
   const owned = listTracks(u).filter((t) => t.liked || t.playCount > 1);
 
   // --- Interpreta il prompt libero ---
@@ -376,7 +448,7 @@ export async function assistant(u: number, req: AssistantRequest): Promise<Assis
       }
       // e i simili del seed arricchiscono il pool
       const map = new Map<string, Candidate>();
-      await candidatesFromArtist(a, map);
+      await candidatesFromArtist(a, map, taste);
       for (const c of map.values()) if (!simCands.has(c.key)) simCands.set(c.key, { c, seed: a });
     } catch { /* seed non risolto */ }
   });
@@ -546,10 +618,14 @@ const dedupBase = (list: Candidate[]): Candidate[] => {
   });
 };
 
-const toRef = (t: { videoId?: string; title: string; artist: string; thumbnail?: string; durationS?: number }): TrackRef => ({
-  videoId: t.videoId ?? '', title: t.title, artist: t.artist,
-  thumbnail: t.thumbnail, durationS: t.durationS, source: 'ytmusic',
-});
+const toRef = (t: { videoId?: string; title: string; artist: string; thumbnail?: string; durationS?: number; verifiedArtist?: boolean; sources?: Iterable<string> }): TrackRef => {
+  const verifiedArtist = t.verifiedArtist ?? (t.sources ? sourcesVerified(t.sources) : false);
+  return {
+    videoId: t.videoId ?? '', title: t.title, artist: t.artist,
+    thumbnail: t.thumbnail, durationS: t.durationS, source: 'ytmusic',
+    ...(verifiedArtist ? { verifiedArtist: true } : {}),
+  };
+};
 
 // ---- "Rigenera" = scaletta NUOVA, non la stessa rimescolata ----
 // Il client passa la scaletta corrente (`prev`): i brani già mostrati escono
@@ -594,7 +670,10 @@ const freshFirst = <T extends { c: Candidate }>(scored: T[]): T[] =>
   [...scored.filter((x) => !x.c.seen), ...scored.filter((x) => x.c.seen)];
 
 // Il candidato passa il filtro cinico? (versione su TasteCtx già caricato)
+// Il controllo anti-compilation vive qui con il contesto completo: like/affinità
+// positiva salvano sempre; una fonte catalogo salva le parole ambigue.
 const candOk = (t: TasteCtx, c: Candidate): boolean =>
+  !junkTrack(c.artist, c.title, c.durationS, junkOptsFor(t, c.artist, c.title, candVerified(c))) &&
   !artistBlocked(t, c.artist) &&
   !t.negKeys.has(baseKey(c.artist, c.title)) &&
   !t.recentKeys.has(baseKey(c.artist, c.title));
@@ -606,7 +685,7 @@ const candOk = (t: TasteCtx, c: Candidate): boolean =>
 function stationFilterCtx(list: TrackRef[], t: TasteCtx): TrackRef[] {
   return list.filter((x) =>
     norm(x.artist) !== 'sconosciuto' && // senza artista reale la riga appare rotta
-    !junkTrack(x.artist, x.title, x.durationS) && // no canali-megamix
+    !junkTrack(x.artist, x.title, x.durationS, junkOptsFor(t, x.artist, x.title, !!x.verifiedArtist)) && // no canali-megamix
     !artistBlocked(t, x.artist) &&
     !t.negKeys.has(baseKey(x.artist, x.title)) &&
     !t.recentKeys.has(baseKey(x.artist, x.title)));
@@ -666,7 +745,7 @@ async function stationForYou(u: number, prev?: TrackRef[]): Promise<TrackRef[]> 
   }
   const map = new Map<string, Candidate>();
   await mapLimit(top, 4, async (a) => {
-    for (const tr of (await deezerArtistTop(a).catch(() => [])).slice(0, 5)) addCand(map, tr.title, tr.artist, 'seed');
+    for (const tr of (await deezerArtistTop(a).catch(() => [])).slice(0, 5)) addCand(map, tr.title, tr.artist, 'seed', { taste: t });
     const co = cooccurring(u, a, 3);
     const [dz, lf] = await Promise.all([
       deezerRelatedArtists(a).catch(() => [] as string[]),
@@ -698,7 +777,7 @@ async function stationForYou(u: number, prev?: TrackRef[]): Promise<TrackRef[]> 
       .slice(0, 6);
     await mapLimit(picked, 3, async ({ s, sc }) => {
       for (const tr of (await deezerArtistTop(s).catch(() => [])).slice(0, 3)) {
-        addCand(map, tr.title, tr.artist, 'similar', { sim: sc });
+        addCand(map, tr.title, tr.artist, 'similar', { sim: sc, taste: t });
       }
     });
   });
@@ -767,9 +846,9 @@ async function stationNovita(u: number, prev?: TrackRef[]): Promise<TrackRef[]> 
     (await spotifyConnected().catch(() => false)) ? spotifyNewReleases().catch(() => [] as { title: string; artist: string }[]) : Promise.resolve([]),
   ]);
   const map = new Map<string, Candidate>();
-  ytChart.forEach((tr, i) => addCand(map, tr.title, tr.artist, 'chart', { videoId: tr.videoId, thumbnail: tr.thumbnail, durationS: tr.durationS, rank: i }));
-  dzChart.forEach((tr) => addCand(map, tr.title, tr.artist, 'chart', { rank: tr.rank }));
-  spNew.forEach((tr, i) => addCand(map, tr.title, tr.artist, 'new', { rank: i }));
+  ytChart.forEach((tr, i) => addCand(map, tr.title, tr.artist, 'chart-yt', { videoId: tr.videoId, thumbnail: tr.thumbnail, durationS: tr.durationS, rank: i, taste: t }));
+  dzChart.forEach((tr) => addCand(map, tr.title, tr.artist, 'chart', { rank: tr.rank, taste: t }));
+  spNew.forEach((tr, i) => addCand(map, tr.title, tr.artist, 'new', { rank: i, taste: t }));
   let cands = applyPrevCands([...map.values()].filter((c) => !artistBlocked(t, c.artist) && !t.negKeys.has(baseKey(c.artist, c.title))), prevOf(prev), 20);
   // Rete di co-ascolto dei top artisti: affinità "tua" senza bisogno di Last.fm
   const coNet = new Set<string>();
@@ -1045,24 +1124,24 @@ async function stationQuery(u: number, def: StationDef, prev?: TrackRef[]): Prom
       tagTopArtists(stag).catch(() => [] as string[]),
       tagTopTracks(stag).catch(() => [] as { title: string; artist: string }[]),
     ]);
-    tagTracks.slice(0, seedTags.length > 1 ? 7 : 12).forEach((tr, i) => addCand(map, tr.title, tr.artist, 'tagtracks', { rank: i }));
+    tagTracks.slice(0, seedTags.length > 1 ? 7 : 12).forEach((tr, i) => addCand(map, tr.title, tr.artist, 'tagtracks', { rank: i, taste: t }));
     const ranked = tagArtists.slice(0, 16)
       .map((a, i) => ({ a, s: 1 / (1 + i) + Math.max(0, (t.artistW.get(norm(a)) ?? 0) / t.maxA) }))
       .sort((x, y) => y.s - x.s).slice(0, seedTags.length > 1 ? 5 : 8);
     await mapLimit(ranked, 4, async ({ a, s }) => {
       for (const tr of (await deezerArtistTop(a).catch(() => [])).slice(0, 2)) {
-        addCand(map, tr.title, tr.artist, 'tag', { sim: s });
+        addCand(map, tr.title, tr.artist, 'tag', { sim: s, taste: t });
       }
     });
   }
   const res = await searchSongs(def.query ?? `${def.genre} hits`).catch(() => [] as TrackRef[]);
-  res.slice(0, 30).forEach((r, i) => addCand(map, r.title, r.artist, 'query', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS, rank: i }));
+  res.slice(0, 30).forEach((r, i) => addCand(map, r.title, r.artist, 'query', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS, rank: i, taste: t }));
   if (def.genre) {
     // Seconda query con altra formulazione: '<genere> music' attinge risultati
     // diversi da '<genere> hits' — i pool di nicchia si allargano (e 'music'
     // attrae tracce, 'hits' attrae compilation).
     const res2 = await searchSongs(`${def.genre} music`).catch(() => [] as TrackRef[]);
-    res2.slice(0, 20).forEach((r, i) => addCand(map, r.title, r.artist, 'query', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS, rank: 30 + i }));
+    res2.slice(0, 20).forEach((r, i) => addCand(map, r.title, r.artist, 'query', { videoId: r.videoId, thumbnail: r.thumbnail, durationS: r.durationS, rank: 30 + i, taste: t }));
   }
   if (wantTags?.length) {
     // Artisti del profilo i cui tag collimano col tema → i loro top brani
@@ -1079,7 +1158,7 @@ async function stationQuery(u: number, def: StationDef, prev?: TrackRef[]): Prom
     });
     await mapLimit(shuffle(matched).slice(0, 4), 3, async (a) => {
       for (const tr of (await deezerArtistTop(a).catch(() => [])).slice(0, 2)) {
-        addCand(map, tr.title, tr.artist, 'tilt');
+        addCand(map, tr.title, tr.artist, 'tilt', { taste: t });
       }
     });
   }
@@ -1172,7 +1251,7 @@ async function stationQuery(u: number, def: StationDef, prev?: TrackRef[]): Prom
         const k = key(u.artist, u.title);
         if (!seen.has(k)) {
           seen.add(k);
-          addCand(map, u.title, u.artist, 'upn', { videoId: u.videoId, thumbnail: u.thumbnail, durationS: u.durationS });
+          addCand(map, u.title, u.artist, 'upn', { videoId: u.videoId, thumbnail: u.thumbnail, durationS: u.durationS, taste: t });
           added++;
         }
       }
@@ -1181,7 +1260,7 @@ async function stationQuery(u: number, def: StationDef, prev?: TrackRef[]): Prom
       for (const rel of (await deezerRelatedArtists(x.c.artist).catch(() => [] as string[])).slice(0, 4)) {
         for (const tr of (await deezerArtistTop(rel).catch(() => [])).slice(0, 2)) {
           const k = key(tr.artist, tr.title);
-          if (!seen.has(k)) { seen.add(k); addCand(map, tr.title, tr.artist, 'rel', {}); added++; }
+          if (!seen.has(k)) { seen.add(k); addCand(map, tr.title, tr.artist, 'rel', { taste: t }); added++; }
         }
       }
     });
@@ -1285,7 +1364,7 @@ export async function stationContinue(u: number, videoId: string, artist: string
     }
   }
   const tagMap = wantTags.length
-    ? await artistTagsOf(fresh.map((x) => x.artist), 15)
+    ? await artistTagsOf(fresh.map((x) => x.artist), fresh.length)
     : new Map<string, string[]>();
   const scored = fresh.map((c, i) => {
     const a = norm(c.artist);
@@ -1320,10 +1399,10 @@ export async function stationContinue(u: number, videoId: string, artist: string
 // tiene ~1/3 della scaletta DISTRIBUITA (non solo in testa) — "Radio di X"
 // senza X in coda non è una radio di X. I simili seguono la forza del segnale
 // e l'affinità coi tuoi tag, con ordine a finestre mescolate.
-async function finalizeRadio(map: Map<string, Candidate>, u: number, seedArtist?: string, prev?: TrackRef[], gate?: { genre: string; wantTags: string[] }): Promise<TrackRef[]> {
+async function finalizeRadio(map: Map<string, Candidate>, u: number, seedArtist?: string, prev?: TrackRef[], gate?: { genre: string; wantTags: string[] }, taste?: TasteCtx): Promise<TrackRef[]> {
   const dbg = process.env.MH_AUDIT_TAGS ? (s: string) => console.log(`[radio] ${s} @${((Date.now() - t0) / 1000).toFixed(1)}s`) : () => {};
   const t0 = Date.now();
-  const t = tasteCtx(u);
+  const t = taste ?? tasteCtx(u);
   let cands = applyPrevCands([...map.values()].filter((c) => candOk(t, c)), prevOf(prev), 26);
   dbg(`cands=${cands.length} → artistTagsOf`);
   const tags = await artistTagsOf(cands.map((c) => c.artist), 24);
@@ -1375,7 +1454,7 @@ async function finalizeRadio(map: Map<string, Candidate>, u: number, seedArtist?
         const k = key(u2.artist, u2.title);
         if (!seenK.has(k)) {
           seenK.add(k);
-          addCand(map, u2.title, u2.artist, 'upn', { videoId: u2.videoId, thumbnail: u2.thumbnail, durationS: u2.durationS });
+          addCand(map, u2.title, u2.artist, 'upn', { videoId: u2.videoId, thumbnail: u2.thumbnail, durationS: u2.durationS, taste: t });
         }
       }
     });
@@ -1383,7 +1462,7 @@ async function finalizeRadio(map: Map<string, Candidate>, u: number, seedArtist?
       for (const rel of (await deezerRelatedArtists(x.c.artist).catch(() => [] as string[])).slice(0, 4)) {
         for (const tr of (await deezerArtistTop(rel).catch(() => [])).slice(0, 2)) {
           const k = key(tr.artist, tr.title);
-          if (!seenK.has(k)) { seenK.add(k); addCand(map, tr.title, tr.artist, 'rel', {}); }
+          if (!seenK.has(k)) { seenK.add(k); addCand(map, tr.title, tr.artist, 'rel', { taste: t }); }
         }
       }
     });
@@ -1453,9 +1532,10 @@ async function finalizeRadio(map: Map<string, Candidate>, u: number, seedArtist?
 // "Radio di X": i suoi top brani (~30% della scaletta) + i simili da
 // Deezer + Last.fm + i tuoi co-ascolti, ordinati per forza e gusti.
 export async function radioForArtist(u: number, name: string, prev?: TrackRef[]): Promise<TrackRef[]> {
+  const taste = tasteCtx(u);
   const map = new Map<string, Candidate>();
   for (const tr of (await deezerArtistTop(name).catch(() => [])).slice(0, 10)) {
-    addCand(map, tr.title, tr.artist, 'seed');
+    addCand(map, tr.title, tr.artist, 'seed', { taste });
   }
   const [dz, lf] = await Promise.all([
     deezerRelatedArtists(name).catch(() => [] as string[]),
@@ -1475,10 +1555,10 @@ export async function radioForArtist(u: number, name: string, prev?: TrackRef[])
   const sims = [...simRank.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
   await mapLimit(sims, 4, async ([s, sc]) => {
     for (const tr of (await deezerArtistTop(simOrig.get(s) ?? s).catch(() => [])).slice(0, 3)) {
-      addCand(map, tr.title, tr.artist, 'similar', { sim: sc });
+      addCand(map, tr.title, tr.artist, 'similar', { sim: sc, taste });
     }
   });
-  const out = await finalizeRadio(map, u, name, prev);
+  const out = await finalizeRadio(map, u, name, prev, undefined, taste);
   if (out.length >= 5) return out;
   // Fallback: ricerca diretta se le fonti non hanno dato abbastanza
   const ex = prevOf(prev);
@@ -1496,21 +1576,21 @@ export async function radioForGenre(u: number, tag: string, prev?: TrackRef[]): 
     tagTopArtists(tag).catch(() => [] as string[]),
     tagTopTracks(tag).catch(() => [] as { title: string; artist: string }[]),
   ]);
-  tracks.slice(0, 15).forEach((tr, i) => addCand(map, tr.title, tr.artist, 'tagtracks', { rank: i }));
+  tracks.slice(0, 15).forEach((tr, i) => addCand(map, tr.title, tr.artist, 'tagtracks', { rank: i, taste: t }));
   // Artisti del tag ordinati per (rilevanza nel tag + peso nei tuoi gusti)
   const ranked = artists.slice(0, 20)
     .map((a, i) => ({ a, s: 1 / (1 + i) + Math.max(0, (t.artistW.get(norm(a)) ?? 0) / t.maxA) }))
     .sort((x, y) => y.s - x.s).slice(0, 12);
   await mapLimit(ranked, 4, async ({ a, s }) => {
     for (const tr of (await deezerArtistTop(a).catch(() => [])).slice(0, 2)) {
-      addCand(map, tr.title, tr.artist, 'tag', { sim: s });
+      addCand(map, tr.title, tr.artist, 'tag', { sim: s, taste: t });
     }
   });
   if (map.size < 10) {
     const res = await searchSongs(`${tag} hits`).catch(() => [] as TrackRef[]);
-    for (const tr of res) addCand(map, tr.title, tr.artist, 'yt', { videoId: tr.videoId, thumbnail: tr.thumbnail, durationS: tr.durationS });
+    for (const tr of res) addCand(map, tr.title, tr.artist, 'yt', { videoId: tr.videoId, thumbnail: tr.thumbnail, durationS: tr.durationS, taste: t });
   }
-  return finalizeRadio(map, u, undefined, prev, { genre: tag, wantTags: STATION_TAGS[tag] ?? [tag] });
+  return finalizeRadio(map, u, undefined, prev, { genre: tag, wantTags: STATION_TAGS[tag] ?? [tag] }, t);
 }
 
 // ---- Playlist autogenerate (stile Spotify): non sono radio, sono scalette ----
@@ -1524,24 +1604,39 @@ export async function autoPlaylist(u: number, id: string, prev?: TrackRef[]): Pr
   switch (id) {
     case 'liked': {
       // "Brani che ti piacciono": like locali (added_at DESC) + like remoti
-      // (ts DESC), dedup artista|titolo — i più recenti in testa
+      // (ts DESC), dedup sul titolo BASE — "Song" e "Song (feat. X)" sono la
+      // stessa canzone anche se arrivano una dai file e una dagli stream.
       const local = listTracks(u).filter((t) => t.liked) as unknown as TrackRef[];
-      const seen = new Set(local.map((t) => key(t.artist, t.title)));
-      return applyPrev([...local, ...remoteLikes(u).map(toRef).filter((r) => !seen.has(key(r.artist, r.title)))], ex, 20);
+      const seen = new Set(local.map((t) => baseKey(t.artist, t.title)));
+      const unseen = (t: { artist: string; title: string }): boolean => {
+        const k = baseKey(t.artist, t.title);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      };
+      return applyPrev([...local, ...remoteLikes(u).map(toRef).filter(unseen)], ex, 20);
     }
     case 'top': {
       // "Le tue più ascoltate": affinità reale (play completi pesano più di
       // play interrotti, skip sottraggono) su locali E stream; fallback play_count.
+      // trackAffinity è indicizzata su trackBaseKey: la chiave esatta azzera
+      // il saldo di ogni titolo con parentesi (remaster/feat./live).
       const aff = trackAffinity(u);
-      const local = listTracks(u).filter((t) => t.playCount > 0 || aff.has(key(t.artist, t.title)));
-      const seen = new Set(local.map((t) => key(t.artist, t.title)));
-      const remote = remoteLikes(u).map(toRef).filter((r) => !seen.has(key(r.artist, r.title)));
-      const streamed = recentlyPlayed(60, u).filter((r) => !r.filePath && !seen.has(key(r.artist, r.title)));
+      const local = listTracks(u).filter((t) => t.playCount > 0 || aff.has(baseKey(t.artist, t.title)));
+      const seen = new Set(local.map((t) => baseKey(t.artist, t.title)));
+      const unseen = (t: { artist: string; title: string }): boolean => {
+        const k = baseKey(t.artist, t.title);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      };
+      const remote = remoteLikes(u).map(toRef).filter(unseen);
+      const streamed = recentlyPlayed(60, u).filter((r) => !r.filePath).filter(unseen);
       const pool = applyPrev([...(local as unknown as TrackRef[]), ...remote, ...streamed], ex, 20);
       const dedup = new Map<string, TrackRef>();
-      for (const t of pool) if (!dedup.has(key(t.artist, t.title))) dedup.set(key(t.artist, t.title), t);
+      for (const t of pool) if (!dedup.has(baseKey(t.artist, t.title))) dedup.set(baseKey(t.artist, t.title), t);
       return [...dedup.values()]
-        .map((t) => ({ t, s: (aff.get(key(t.artist, t.title)) ?? 0) + ((t as LibraryTrackLike).playCount ?? 0) * 0.5 }))
+        .map((t) => ({ t, s: (aff.get(baseKey(t.artist, t.title)) ?? 0) + ((t as LibraryTrackLike).playCount ?? 0) * 0.5 }))
         .filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 40).map((x) => x.t);
     }
     case 'scoperte': return applyPrev(stationFilter((await suggest(u, 30)).map(toRef), u), ex, 20);
@@ -1554,8 +1649,10 @@ export async function autoPlaylist(u: number, id: string, prev?: TrackRef[]): Pr
         ...remoteLikes(u).map(toRef),
       ]).slice(0, 14), ex, 4);
       const fresh = applyPrev(await stationForYou(u, prev), ex, 18);
-      const seen = new Set(liked.map((t) => key(t.artist, t.title)));
-      const pool = stationFilter([...liked, ...fresh.filter((t) => !seen.has(key(t.artist, t.title)))], u);
+      // Dedup su titolo BASE anche qui: "Song" nei preferiti e "Song (Live)"
+      // dagli affini sono la stessa canzone — altrimenti il mix la doppia.
+      const seen = new Set(liked.map((t) => baseKey(t.artist, t.title)));
+      const pool = stationFilter([...liked, ...fresh.filter((t) => !seen.has(baseKey(t.artist, t.title)))], u);
       const byArtist = new Map<string, TrackRef[]>();
       for (const t of pool) {
         const a = norm(t.artist);

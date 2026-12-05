@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normText, normTag, trackKey, baseTitleOf, trackBaseKey,
-  signalWeight, listenTasteWeight, LISTEN_COMPLETE_WEIGHT, TAG_SPILL,
+  signalWeight, listenClass, listenTasteWeight, LISTEN_COMPLETE_WEIGHT, TAG_SPILL, displayTag,
 } from '../src/shared/taste';
 
 // Vettori golden dei normalizzatori e dei pesi condivisi (shared/taste.ts) —
@@ -48,6 +48,15 @@ describe('normTag — generi', () => {
   });
 });
 
+
+describe('displayTag — sigle e title case', () => {
+  it('r&b resta una sigla; hip hop capitalizza entrambe le parole', () => {
+    expect(displayTag('r&b')).toBe('R&B');
+    expect(displayTag('hip hop')).toBe('Hip Hop');
+    expect(displayTag('synth-pop')).toBe('Synth-Pop');
+  });
+});
+
 describe('pesi dei segnali — tabella unica PC/telefono', () => {
   it('valori canonici', () => {
     expect(signalWeight('like')).toBe(3);
@@ -67,5 +76,10 @@ describe('pesi dei segnali — tabella unica PC/telefono', () => {
     expect(listenTasteWeight(240)).toBe(LISTEN_COMPLETE_WEIGHT);      // ≥4min senza durata
     expect(listenTasteWeight(239)).toBe(0);
     expect(listenTasteWeight(60, 0)).toBe(0);                         // durata 0 = ignota
+    // Il fallback dei 4 minuti vale SOLO a durata ignota: 5 minuti di una
+    // suite da 12 sono il 41.7% — ascolto parziale, mai completamento.
+    expect(listenClass(300, 720)).toBe('partial');
+    expect(listenTasteWeight(300, 720)).toBe(0);
+    expect(listenClass(612, 720)).toBe('complete');                   // 85% esatto
   });
 });

@@ -13,6 +13,7 @@ import { clearLocalAgg } from '../localAgg';
 import { SectionTitle, BackLink, Skeleton, LoadingState } from '../components/common';
 import { usePersistedState } from '../persist';
 import { ACCENTS, ACCENT_KEY, MOTION_KEY, applyAppearance, type AccentId } from '../appearance';
+import { displayTag } from '../../../shared/taste';
 import type { Settings, IssueStats, AppInfo, MhDevice } from '../../../shared/types';
 
 // Etichette leggibili per i tipi di evento della telemetria
@@ -97,6 +98,7 @@ function ProfilesCard() {
   // i bottoni invece di mostrare errori. "Usa" resta: il cambio profilo di
   // un device passa da device:claim (serve la finestra «Accoppia» sul PC).
   const [isAdmin, setIsAdmin] = useState(!isRemote());
+  const profilesOffline = isRemote() && !isOnline();
   useEffect(() => { void remoteIsAdmin().then(setIsAdmin); }, []);
 
   const create = async () => {
@@ -197,11 +199,13 @@ function ProfilesCard() {
             placeholder="Nome del nuovo profilo…" maxLength={30}
             className="w-full bg-panel2 border border-line rounded-lg pl-9 pr-3 py-2.5 text-sm outline-none focus:border-accent" />
         </div>
-        <button onClick={() => void create()} disabled={busy || !newName.trim()}
+        <button onClick={() => void create()} disabled={busy || !newName.trim() || profilesOffline}
+          title={profilesOffline ? 'PC non raggiungibile: la creazione profili è solo rimandata a quando torna' : undefined}
           className="px-4 py-2.5 rounded-lg bg-accent text-white text-sm font-bold disabled:opacity-40 shrink-0">
           Crea
         </button>
       </div>
+      {profilesOffline && <div className="pb-3 -mt-1 text-[11px] text-dim">PC non raggiungibile: i profili si creano solo quando il PC torna online — niente code fasulle che sembrano salvate.</div>}
     </div>
   );
 }
@@ -490,7 +494,7 @@ function TasteCard({ taste, reload }: { taste: { kind: string; value: string; we
               <div className="space-y-1.5">
                 {pos.map((t) => (
                   <div key={t.value} className="flex items-center gap-2">
-                    <span className="text-xs w-32 truncate capitalize">{t.value}</span>
+                    <span className="text-xs w-32 truncate">{displayTag(t.value)}</span>
                     <div className="flex-1 h-1.5 bg-panel2 rounded-full overflow-hidden">
                       <div className="h-full bg-gradient-to-r from-accent to-accent2 rounded-full"
                         style={{ width: `${Math.round((t.weight / max) * 100)}%` }} />
@@ -505,8 +509,8 @@ function TasteCard({ taste, reload }: { taste: { kind: string; value: string; we
               <div className="text-[11px] text-dim mb-2">Generi e mood dedotti</div>
               <div className="flex flex-wrap gap-1.5">
                 {topTags.map((t) => (
-                  <span key={t.value} className="text-[11px] px-2 py-1 rounded-full bg-panel2 border border-line text-dim capitalize">
-                    {t.value}
+                  <span key={t.value} className="text-[11px] px-2 py-1 rounded-full bg-panel2 border border-line text-dim">
+                    {displayTag(t.value)}
                   </span>
                 ))}
               </div>
@@ -517,8 +521,8 @@ function TasteCard({ taste, reload }: { taste: { kind: string; value: string; we
               <div className="text-[11px] text-dim mb-2 flex items-center gap-1"><ThumbsDown size={11} /> Artisti penalizzati</div>
               <div className="flex flex-wrap gap-1.5">
                 {neg.map((t) => (
-                  <span key={t.value} className="text-[11px] px-2 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-red-300 capitalize">
-                    {t.value}
+                  <span key={t.value} className="text-[11px] px-2 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-red-300">
+                    {displayTag(t.value)}
                   </span>
                 ))}
               </div>
@@ -753,7 +757,7 @@ export default function Settings() {
     // Lo scroll vive sul contenitore a TUTTA larghezza (scrollbar al bordo
     // finestra); la colonna stretta è un wrapper interno.
     <div className="p-4 md:p-8 overflow-y-auto h-full">
-      <div className="max-w-3xl">
+      <div className="max-w-7xl">
         <BackLink to="home" label="Home" />
         <SectionTitle title="Impostazioni" />
         <AppearanceCard />
@@ -776,7 +780,7 @@ export default function Settings() {
   );
   if (!s) return (
     <div className="p-4 md:p-8 overflow-y-auto h-full">
-      <div className="max-w-3xl">
+      <div className="max-w-7xl">
         <BackLink to="home" label="Home" />
         <SectionTitle title="Impostazioni" />
         <LoadingState label="Recupero le tue impostazioni…" layout="inline" />
@@ -800,9 +804,11 @@ export default function Settings() {
 
   return (
     <div className="p-4 md:p-8 overflow-y-auto h-full">
-      <div className="max-w-3xl">
-      <BackLink to="home" label="Home" />
-      <SectionTitle title="Impostazioni" />
+      <div className="max-w-7xl xl:grid xl:grid-cols-2 xl:gap-x-6">
+      <div className="xl:col-span-2">
+        <BackLink to="home" label="Home" />
+        <SectionTitle title="Impostazioni" />
+      </div>
 
       <AppearanceCard />
       <ProfilesCard />

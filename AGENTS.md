@@ -189,6 +189,10 @@
   BurnHelper rifà lo stesso check dentro (TAO: `TotalSectorsOnMedia`; DAO: ultimo
   lead-out da READ DISC INFO bytes 17-19; data: `TotalBlocks` dell'immagine).
   `burn:start` fallisce se anche UN SOLO id non si risolve (mai dischi parziali silenti).
+  Il data CD fa pre-flight dei byte REALI (`dataCdImageBytes`: settori 2048 + overhead ISO)
+  contro `freeSectors` PRIMA dello staging — BurnHelper resta la verifica finale, non la
+  prima scoperta dell'overflow. La stima Audio CD della UI è zero a tracklist vuota:
+  lead-in/out entrano solo col primo brano (`audioCdMinutes`).
   Staging CD MP3: nomi `NN - Artista - Titolo.mp3` (ordine preservato, alfabetico
   sull'autoradio), dedup su collisioni di caratteri rimossi, hardlink→copia fallback.
   `pendingCd` (store) è un Set persistito per-utente (`mh-cd-pending:u<id>`, legacy migrata): il drain al boot/reconnect
@@ -196,6 +200,13 @@
   **CD-Text via SPTI/DAO** (SAO + SEND CUE SHEET + WRITE(10) subcanali R-W nel lead-in, porting da cdrdao
   GenericMMC.cc/CdTextEncoder.cc). Comandi extra: `dao-probe` (test SPTI), `cdtext-dump` (dump pack per test).
   Motore a cascata: DAO+CD-Text -> DAO audio-only (lead-in/gap generati dal drive) -> IMAPI2 TAO.
+  **Cancellazione CD-RW = stessa protezione della scrittura (NON regredire)**: la full erase
+  dura 20-40 min → eraseDiscInner chiama burnStart() (powerSaveBlocker) e in finally
+  blockerStop()+osNotify con testo erase MAI "masterizzato"; senza il blocco una
+  sospensione a meta rovina il disco. Progress REALE via connection point
+  DDiscFormat2EraseEvents (elapsed/total secondi → percent+etaS, fase 'erase'):
+  EraseMedia blocca il thread STA ma IMAPI pompa i messaggi e gli eventi arrivano;
+  se il sink non si aggancia resta il messaggio statico (fallback, niente crash).
   Capacita drive in %LOCALAPPDATA%MasterHypeurn-caps.txt (line-based "id|cap=0|1").
   VERIFICATO FUNZIONANTE su MATSHITA UJ8C0: DAO audio-only masterizza e finalizza (TOC verify ok);
   IMAPI2 TAO e rotto su quel drive/OS (E_IMAPI_DF2TAO_STREAM_NOT_SUPPORTED), CD-Text rifiutato
@@ -574,8 +585,11 @@
   pre-offline non è più un residuo scoperto. Un tasteReset accodato ignora
   entrambe le cache (ripartire da zero azzera anche le abitudini);
   lo spillover generi (`spillGenres.ts`: tag ID3 libreria → iTunes →
-  MusicBrainz, cache per-artista) applica TAG_SPILL come la cascata Last.fm
-  del PC. I like su tracce LIBRERIA accodati offline contano nei gusti
+  MusicBrainz, cache per-artista) applica TAG_SPILL come la cascata del PC
+  (`artistGenreTags`: Last.fm → iTunes → MusicBrainz, più ID3 del file;
+  `applyArtistSignal` non deve chiamare `lastfmArtistTags` diretto — senza
+  chiave il profilo resta muto; regressione in tests/taste-spillover.test.ts
+  e tests/genre-gate.test.ts). I like su tracce LIBRERIA accodati offline contano nei gusti
   (queueLibLike porta artista/titolo). Regole: autocomplete `yt.suggest` antepone
   `localSuggestArtists` (artisti del profilo che matchano il prefisso) ai
   suggerimenti YouTube — mai lista vuota, mai sconosciuti in testa;
@@ -921,7 +935,9 @@
   stessa regola in offlineRec, helper condivisi in shared/taste.ts),
   affinità per brano). Pipeline: candidati multi-fonte → scoring
   → SOLO i top risolvono videoId via `vid_cache` (DB, TTL 14gg / 2gg per le
-  negative) → interlaccio round-robin per artista. `stationForYou` ranka i
+  negative — SOLO miss da ricerca completata: timeout/errori sono esito ignoto
+  e non si scrivono, altrimenti il throttling YT seppellisce brani validi per
+  48 ore) → interlaccio round-robin per artista. `stationForYou` ranka i
   simili da co-ascolti + Deezer + Last.fm; `radioForArtist` tiene ~1/3 di seed
   DISTRIBUITO; `radioForGenre` boosta gli artisti del tag già nei gusti;
   `stationNovita` usa rank chart + tag/co-occorrenze (funziona anche senza
@@ -944,7 +960,10 @@
   i candidati in zona-scaletta ancora senza classificazione pagano un lookup
   primario a budget ~8s (i correlati di coda con primario pop non entrano).
   `stationContinue` usa lo stesso `wantHits` per l'ancora — il match esatto
-  lasciava derivare le radio di genere a ogni continuazione. Le stazioni con
+  lasciava derivare le radio di genere a ogni continuazione — e chiede i tag di
+  TUTTI i candidati fresh (`fresh.length`): un cap più corto penalizzava
+  sistematicamente gli artisti in coda all'upNext. `onboardArtists` parallelizza
+  i lookup iTunes col pool `mapLimit` (curated/junk bypassati, ordine stabile). Le stazioni con
   `StationDef.genre` (gruppi `genere`/`sottogenere` — trap, grunge, bossa nova,
   jazz…) seminano il pool da `lastfmTagTopArtists`/`lastfmTagTopTracks` del tag
   + top Deezer dei migliori + query doppia "<g> hits" + "<g> music": la sola
@@ -994,8 +1013,12 @@
   `tests/ytparse.test.ts`.
 - `rec:next` = continuazione radio col contesto: `stationCtx` in PlayerState
   ('station:<id>' | 'radio:artist:<n>' | 'radio:genre:<tag>', settato da
-  playStation/startStation/startRadio, azzerato da un play non-stazione) →
-  `radioNext` chiama `rec.next` (upNext filtrato sui gusti + ancora al seme),
+  playStation/startStation/startRadio) → `radioNext` chiama `rec.next`
+  (upNext filtrato sui gusti + ancora al seme). Nei play successivi la regola
+  è `stationCtxForPlay` (queueOps.ts): next/playAt/skip passano la STESSA
+  reference di `player.queue` e conservano il contesto; solo cambiare lista
+  (o un play singolo senza coda) lo azzera — NON azzerarlo a ogni play senza
+  flag `radio`, o la radio perde il tema dopo il primo brano. Senza contesto
   fallback `yt.upNext` nudo. Offline: `offlineContinue` (offlineRec.ts) replica
   filtro/ordine con `localTaste` + `localSkipKeys` (localData.ts) — stessa
   chiave `trackBaseKey` per skip/hide/unlike accodati.
@@ -1010,7 +1033,9 @@
 
 - `autoPlaylist` in recommend.ts accetta: `'top'|'nuove'|'liked'`, `artist:<n>`,
   `genre:<tag>` (mix di genere — i "Daily Mix"). La card "Brani che ti piacciono"
-  è pinned in Playlists (`LIKED`) e in sidebar (LibrarySection).
+  è pinned in Playlists (`LIKED`) e in sidebar (LibrarySection). In `'top'` e
+  `'liked'` affinità/dedup sono su `trackBaseKey`: `trackAffinity` è indicizzata
+  sul titolo base, quindi la chiave esatta perderebbe remaster/feat./live.
 - Sidebar "La tua libreria" (`LibrarySection` in Sidebar.tsx): preferiti pinned +
   playlist → `openAutoList('liked')` / `openPlaylistById(id)` (deep-link: lo store
   porta `autoOpen`/`plSel`, consumati da Playlists.tsx — pattern one-shot: il
@@ -1021,11 +1046,18 @@
   consuma il flag UNA sola volta). UI: SleepTimer in PlayerBar + MobileSleep in
   NowPlaying (la barra lo nasconde su mobile).
 - `player.radio` default ON + persistito in `mh-pref-player` (autoplay Spotify).
-  `radioNext` dedup-a e trima la coda (25 brani dietro l'indice).
+  `radioNext` dedup-a e usa `appendRadioFresh` (queueOps.ts): il prossimo è il
+  PRIMO fresco alla lunghezza pre-concat — in shuffle `queueIndex+1` sarebbe un
+  brano già suonato — poi trima la coda (25 brani dietro l'indice).
 - Menu ⋮ universale di TrackRow: coda, radio artista, playlist, CD. Su mobile
   (<768px) la riga mostra SOLO Cuore+⋮ e il menu diventa bottom-sheet con tutte
   le azioni (CD, download PC/telefono, dislike, sposta, rimuovi) — il titolo
   ha priorità di spazio. Desktop invariato: icone on-hover + popover ancorato.
+- NowPlaying è un overlay `fixed inset-0 z-[80]` renderizzato in portal: mentre
+  è aperto la mini PlayerBar usa `hidden` (niente controlli duplicati) ma resta
+  montata per gli `<audio>`; il banner offline resta sotto e va a capo su mobile.
+  Il box video ha watchdog 9s/falsy→fallback copertina: mai rettangolo nero offline.
+  Il chip "stream a rischio" è solo per sorgenti remote (`!cur.filePath`).
 - NowPlaying ha un footer trasporto proprio (seek + minutaggio + Prev/Play/
   Next): su mobile è l'UNICO scrub preciso (la mini-bar non ha slider) e in
   fullscreen gli unici comandi. In cinema-idle sparisce col resto della UI.
@@ -1041,6 +1073,12 @@
 - **Crossfade vs repeat 'one'**: il fade di coda (onTime, ultimi 6s) chiama
   `playAt(ni)` → con repeat='one' la ripetizione spariva di soppiatto.
   Regola: `repeat==='one'` MAI avvia crossfade in onTime (onEnded riparte da 0).
+- **Repeat 'all' con coda di UN solo brano**: `pickNextIndex` torna
+  `queueIndex`; un `play()` normale non ri-innesca gli effect perché il
+  videoId è immutato e l'audio resta muto in fondo allo stream. `store.next`
+  emette `mh-media-restart` (senza ricostruire lo stato player) e PlayerBar lo
+  consuma come seek 0 + play sull'elemento attivo — regressione in
+  `tests/repeat-restart.test.ts` e `scripts/audit-ghost-play.mjs` (fase F).
 - **MediaSession/notifica stale**: `stopSession()` DEVE essere chiamato quando
   `player.current` diventa undefined (PlayerBar effect su [videoId,playing]) —
   senza di essa la notifica/lockscreen Android resta appesa al brano morto.
@@ -1247,6 +1285,12 @@ distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
   telefono nuovo con PC pre-update NON carica (il vecchio server ignorerebbe
   `?vid` e importerebbe copie anonime doppione). `learnCaps`/`serverHasCap`
   in renderer/remote.ts.
+- **Salva playlist del CD Builder** (`saveCdPlaylist`): la playlist è sul PC e
+  accetta solo id SQLite reali. Prima si risolve per videoId una copia
+  phone-only già sincronizzata; righe `phoneOnly`/id≤0 non sincronizzate si
+  scartano, mai `addRef` "sperato". Ogni add è isolata: una FK fallita non
+  abortisce i brani restanti e il toast riporta added/failed/skipped.
+  Regressione in `tests/cd-playlist-save.test.ts`.
 - **Evento 'download' anche per i download sul telefono** (store.downloadToPhone):
   scaricare 200 brani sul telefono è il segnale positivo più forte che esista
   (peso 2.5) — prima valeva zero nel profilo. La union dei tipi evento include
@@ -1315,8 +1359,13 @@ distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
   saldi cachati restavano congelati nel tempo — divergenza risolta, non
   reintrodurla.
 - **Onboarding standalone**: le proposte da classifiche dirette YouTube
-  passano per junkArtist (i canali-compilation non sono seed validi) — il PC
-  ha il filtro curato/iTunes, il telefono no, ma la blacklist è condivisa.
+  passano per junkTrack (i canali-compilation non sono seed validi) — il PC
+  ha il filtro curato/iTunes, il telefono no, ma il filtro è condiviso.
+  Il filtro anti-compilation è a strati: parole-tema singole ("jazz",
+  "chill", "tv", "gym"…) NON bastano; suffissi solo come parola finale
+  separata + whitelist artisti veri; artista verificato da catalogo o peso
+  positivo nel profilo (artista/brano) non è mai spam. La durata >13min è
+  solo un indizio da combinare con titolo/artista generici, non un veto.
 - Test: `tests/local-agg.test.ts` — esattezza del fold incrementale,
   sopravvivenza di gusti/negativi/affinità al cap, wipe su reset, annullamento
   play→skip dentro la compattazione.

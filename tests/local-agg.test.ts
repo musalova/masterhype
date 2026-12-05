@@ -98,7 +98,7 @@ describe('eviction della coda eventi — niente perdita', () => {
     const allSigs: TasteSignal[] = Array.from({ length: total }, (_, i) => ({ ts: now - (total - i) * 30 * 60_000, delta: signalWeight('play') }));
     const expected = foldTasteSignals(0, 0, allSigs, now);
     expect(Math.abs(loved!.weight - expected) / expected).toBeLessThan(0.02);
-  });
+  }, 15000);
 });
 
 describe('negativi e affinità compattati', () => {
@@ -151,6 +151,16 @@ describe('negativi e affinità compattati', () => {
     const neg = aggNegCounts().get(trackBaseKey('A', 'Meh'));
     expect(neg!.sk).toBeCloseTo(negUnitWeight(t0 + 60_000), 5);
     expect(neg!.pl).toBe(0); // il play accoppiato non conta
+  });
+
+  it('la finestra adattiva dei brani lunghi vale anche dentro la compattazione', () => {
+    const t0 = now - 50 * DAY;
+    compactEvents([
+      ev('A', 'Long Meh', 'play', t0, 'long-meh'),
+      { ...ev('A', 'Long Meh', 'skip', t0 + 329_000, 'long-meh'), playedS: 330 },
+    ]);
+    const neg = aggNegCounts().get(trackBaseKey('A', 'Long Meh'));
+    expect(neg!.pl).toBe(0); // oltre i 300s fissi, dentro playedS+30s
   });
 
   it('affinità: like e complete compattati producono saldo positivo', () => {

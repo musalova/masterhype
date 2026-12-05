@@ -7,6 +7,14 @@ import { join } from 'node:path';
 // trackAffinity si vede solo leggendo la tabella events scritta davvero.
 const TMP = mkdtempSync(join(tmpdir(), 'mh-affinity-'));
 vi.mock('electron', () => ({ app: { getPath: () => TMP } }));
+// Gli eventi scritti qui accendono lo spillover generi in background: la
+// cascata iTunes/MusicBrainz resta fuori dalla suite offline.
+vi.mock('../src/main/services/sources', () => ({
+  deezerChart: async () => [],
+  deezerArtistTop: async () => [],
+  itunesArtistGenre: async () => null,
+  artistGenreTags: async () => [],
+}));
 
 import { initDb, getDb } from '../src/main/db';
 import { initSettings } from '../src/main/settings';

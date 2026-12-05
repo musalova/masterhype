@@ -204,7 +204,7 @@ function collectArtistSignals(u: number, libSynthesis: boolean): Map<string, Tas
   };
   const after = (x: { ts?: number }) => (x.ts ?? 0) > resetTs;
   for (const e of pendingEvents(u, resetTs)) push(e.artist, e.ts, signalWeight(e.type ?? ''));
-  // Completamenti: stessa regola del PC — +1.2 solo se ≥85% (o ≥4 min), i
+  // Completamenti: stessa regola del PC — +1.2 solo se ≥85% (o ≥4 min a durata ignota), i
   // parziali contano come evento ma non muovono i gusti.
   for (const e of readJson<Ev[]>(`mh-pending-listen:u${u}`, []).filter(after))
     push(e.artist, e.ts, listenTasteWeight(e.playedS ?? 0, e.durationS));

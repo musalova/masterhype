@@ -1,7 +1,7 @@
 import { STATIONS } from '../../shared/types';
 import type { AssistantRequest, AssistantResult, LibraryTrack, RemoteLike, SuggestedTrack, TrackRef, TrendItem } from '../../shared/types';
 import { myUserId, isStandalone } from './remote';
-import { localTaste, mergeTaste, localSkipKeys, trackBaseKey, localAffinity, localContextBoosts, localCooc, knownLibrary } from './localData';
+import { localTaste, mergeTaste, localSkipKeys, trackBaseKey, localAffinity, localContextBoosts, localCooc, knownLibrary, localRecent } from './localData';
 import { normText, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 import { spillGenreOf, gcGet, gcHas, gcSet } from './spillGenres';
@@ -92,6 +92,36 @@ export function likedTracks(library: LibraryTrack[], remoteLikes: RemoteLike[]):
 
 const ownedVids = (library: LibraryTrack[]) => new Set(library.map((t) => t.videoId).filter(Boolean));
 
+// Cap condiviso dalla shelf offline: un artista non può occupare tutta la
+// proposta. Chiave normalizzata come sul PC ("Artista" e "ARTISTA" contano insieme).
+const capPerArtist = <T extends { artist?: string }>(list: T[], cap = 3): T[] => {
+  const counts = new Map<string, number>();
+  return list.filter((t) => {
+    const a = normText(t.artist ?? '');
+    const n = counts.get(a) ?? 0;
+    if (n >= cap) return false;
+    counts.set(a, n + 1);
+    return true;
+  });
+};
+
+// Ultimi ascolti ricostruiti a PC spento: play accodati sul telefono + ultima
+// copia dei recenti vista dal PC. Titolo base: live/remaster non aggira il filtro.
+function recentKeysOffline(): Set<string> {
+  const out = new Set<string>();
+  const add = (t: { artist?: string; title?: string }) => {
+    if (!t.artist || !t.title) return;
+    out.add(trackBaseKey(t.artist, t.title));
+  };
+  try { for (const t of localRecent(30)) add(t); } catch { /* niente storage */ }
+  try {
+    const raw = localStorage.getItem(`mh-recent-cache:u${myUserId()}`);
+    const cached = raw ? JSON.parse(raw) as TrackRef[] : [];
+    if (Array.isArray(cached)) for (const t of cached.slice(0, 30)) add(t);
+  } catch { /* cache assente o corrotta */ }
+  return out;
+}
+
 // ---- Gusti locali: stessa logica del TasteCtx del PC, fonti offline ----
 // Pesi artista da localTaste (like/play negativi inclusi), artisti "bloccati"
 // solo con segnale deciso (artistWeightBlocked: 1 solo skip non basta) e match
@@ -119,8 +149,17 @@ function tasteOrder(list: TrackRef[]): TrackRef[] {
   const ctx = localContextBoosts();
   const n = Math.max(1, list.length);
   return dedupe(list)
-    .filter((x) => normText(x.artist) !== 'sconosciuto' && !junkTrack(x.artist, x.title, x.durationS)
-      && !blockedLocal(t, x.artist) && !t.neg.has(trackBaseKey(x.artist, x.title)))
+    .filter((x) => {
+      const bk = trackBaseKey(x.artist, x.title);
+      // Parità col PC: un artista/brano con peso positivo non è mai spam,
+      // anche se il nome contiene parole-tema o suffissi da canale.
+      const clean = !junkTrack(x.artist, x.title, x.durationS, {
+        artistWeight: t.w.get(normText(x.artist)) ?? 0,
+        trackWeight: aff.get(bk) ?? 0,
+      });
+      return normText(x.artist) !== 'sconosciuto' && clean
+        && !blockedLocal(t, x.artist) && !t.neg.has(bk);
+    })
     .map((x, i) => {
       const a = normText(x.artist);
       // Come il PC: peso artista × boost contestuale fascia oraria, affinità
@@ -427,17 +466,27 @@ async function genrePool(genre: string, library: LibraryTrack[], query?: string)
 // N chiamate upNext.
 const SUGG_LOCAL_TTL = 30 * 60_000;
 export async function offlineSuggest(library: LibraryTrack[], remoteLikes: RemoteLike[]): Promise<SuggestedTrack[]> {
+  const recentKeys = recentKeysOffline();
   try {
     const raw = localStorage.getItem(CK('sugg:local'));
     if (raw) {
       const c = JSON.parse(raw) as { at?: number; v?: SuggestedTrack[] };
-      if (Date.now() - (c.at ?? 0) < SUGG_LOCAL_TTL && Array.isArray(c.v) && c.v.length) return c.v;
+      // La cache evita le chiamate di rete, non i filtri: ciò che è entrato
+      // nei recenti DOPO il calcolo esce lo stesso, e i vecchi record senza
+      // cap vengono rimisurati alla lettura.
+      const cached = Array.isArray(c.v) ? capPerArtist(c.v.filter((t) => !recentKeys.has(trackBaseKey(t.artist, t.title)))) : [];
+      if (Date.now() - (c.at ?? 0) < SUGG_LOCAL_TTL && cached.length) return cached;
     }
   } catch { /* */ }
   const out: SuggestedTrack[] = [];
   const likes = likedTracks(library, remoteLikes);
   const owned = ownedVids(library);
-  let seeds = shuffle(likes.length ? likes : [...library].sort((a, b) => b.playCount - a.playCount).map(toRef)).slice(0, 6);
+  // Senza like i playCount fanno da semi, ma un artista con peso negativo non
+  // è più una prova di gradimento: resta un filtro, non un seme.
+  const artistW = new Map(tasteRowsOffline('artist').map((r) => [normText(r.value), r.weight]));
+  const topSeeds = [...library].sort((a, b) => b.playCount - a.playCount)
+    .filter((t) => (artistW.get(normText(t.artist)) ?? 0) >= 0).map(toRef);
+  let seeds = shuffle(likes.length ? likes : topSeeds).slice(0, 6);
   // Profilo appena seminato (onboarding a PC spento) o storico senza brani:
   // niente like né play → le canzoni dei top-artisti del gusto fanno da semi
   // reali, così i "perché ascolti X" arrivano dagli artisti scelti.
@@ -451,17 +500,21 @@ export async function offlineSuggest(library: LibraryTrack[], remoteLikes: Remot
   const fromOf = new Map(tagged.map((x) => [x.t, x.from]));
   for (const t of tasteOrder(tagged.map((x) => x.t))) {
     if (t.videoId && owned.has(t.videoId)) continue;
+    if (recentKeys.has(trackBaseKey(t.artist, t.title))) continue;
     const from = fromOf.get(t);
     out.push({ ...t, score: 1, reason: from ? `perché ascolti ${from}` : 'correlato ai tuoi preferiti', sources: ['direct'] });
   }
-  // Se la rete non dà niente restano le certezze — la shelf non resta vuota.
+  // Se la rete non dà niente restano le certezze — la shelf non resta vuota,
+  // ma nemmeno qui riproponiamo ciò che è appena stato ascoltato.
   if (out.length < 4) {
-    for (const t of shuffle([...library].sort((a, b) => b.playCount - a.playCount).slice(0, 8)))
+    const freshTop = [...library].sort((a, b) => b.playCount - a.playCount)
+      .filter((t) => !recentKeys.has(trackBaseKey(t.artist, t.title))).slice(0, 8);
+    for (const t of shuffle(freshTop))
       out.push({ ...toRef(t), score: 1, reason: `tra i tuoi più ascoltati (${t.playCount} play)`, sources: ['local'] });
-    for (const t of shuffle(likes).slice(0, 8))
+    for (const t of shuffle(likes.filter((x) => !recentKeys.has(trackBaseKey(x.artist, x.title)))).slice(0, 8))
       out.push({ ...t, score: 1, reason: 'hai messo mi piace', sources: ['local'] });
   }
-  const list = dedupe(out) as SuggestedTrack[];
+  const list = capPerArtist(dedupe(out) as SuggestedTrack[]);
   if (list.length) cacheAuto('sugg:local', list);
   return list;
 }

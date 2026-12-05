@@ -20,6 +20,21 @@ import { exportBackup, importBackup } from './services/backup';
 import { getDb } from './db';
 import { writeFileAtomic } from './fsAtomic';
 
+// Deadline end-to-end delle generazioni stazione: le singole fetch hanno già
+// budget, ma tag+gate+MusicBrainz+veto+resolve possono sommarsi oltre il
+// timeout del client. Oltre 38s si degrada alla scaletta precedente (rigenera)
+// o a lista vuota invece di lasciare la UI appesa; la promise interna può
+// completare in background ma non blocca più il client.
+function stationWithDeadline(u: number, id: string, prev?: TrackRef[]): Promise<TrackRef[]> {
+  return Promise.race([
+    stationTracks(u, id, prev),
+    new Promise<TrackRef[]>((resolve) => setTimeout(() => {
+      telemetry.report('station-deadline', { message: `${id}${prev?.length ? ' fallback-prev' : ''}` });
+      resolve(prev ?? []);
+    }, 38_000)),
+  ]);
+}
+
 // Mappa canale → handler: UNICA sorgente di verità, usata sia da ipc.ts
 // (ipcMain.handle) sia dal server remoto LAN (remote.ts). Così il telefono
 // ottiene esattamente lo stesso comportamento del desktop — ricerca che
@@ -322,7 +337,7 @@ export const handlers: Record<string, Handler> = {
   [IPC.assistant]: (u: number, req: AssistantRequest) => assistant(u, req),
   // `prev` = scaletta già mostrata (Rigenera): il motore la esclude dal pool
   // così la nuova generazione porta brani freschi, non lo stesso set.
-  [IPC.station]: (u: number, id: string, prev?: TrackRef[]) => stationTracks(u, id, prev),
+  [IPC.station]: (u: number, id: string, prev?: TrackRef[]) => stationWithDeadline(u, id, prev),
   [IPC.stationNext]: (u: number, videoId: string, artist: string, ctx?: string) =>
     stationContinue(u, String(videoId ?? ''), String(artist ?? ''), typeof ctx === 'string' ? ctx : undefined),
   [IPC.radio]: (u: number, kind: 'artist' | 'genre', value: string, prev?: TrackRef[]) =>

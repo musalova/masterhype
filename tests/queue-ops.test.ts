@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { playNextAt, movedQueue, clearedQueue, queueIndexOf } from '../src/renderer/src/queueOps';
+import { playNextAt, movedQueue, clearedQueue, queueIndexOf, stationCtxForPlay, appendRadioFresh } from '../src/renderer/src/queueOps';
 import type { TrackRef } from '../src/shared/types';
 
 const T = (id: string, artist = 'A', title = id): TrackRef => ({ videoId: id, artist, title, source: 'ytmusic' });
@@ -84,5 +84,43 @@ describe('clearedQueue — Svuota coda', () => {
     const r = clearedQueue(q('a', 'b'), -1);
     expect(r.queue).toHaveLength(0);
     expect(r.queueIndex).toBe(-1);
+  });
+});
+
+describe('stationCtxForPlay — contesto della radio infinita', () => {
+  it('resta sui cambi brano nella stessa coda e si azzera cambiando lista', () => {
+    const prev = 'station:rock';
+    // next()/playAt()/skip passano la stessa reference di player.queue: la
+    // radio infinita non deve perdere il tema dopo il primo brano.
+    expect(stationCtxForPlay({ prev, sameQueue: true })).toBe(prev);
+    expect(stationCtxForPlay({ prev, radio: true, sameQueue: true })).toBe(prev);
+    // Un play da un'altra lista (o senza coda) chiude invece il contesto.
+    expect(stationCtxForPlay({ prev, sameQueue: false })).toBeUndefined();
+  });
+
+  it('una riga stazione usa il contesto della stazione aperta, anche su una nuova scaletta', () => {
+    expect(stationCtxForPlay({ prev: 'station:rock', radio: true, sameQueue: false, selectedCtx: 'radio:artist:Anyma' }))
+      .toBe('radio:artist:Anyma');
+  });
+});
+
+describe('appendRadioFresh — continuazione radio a fine coda', () => {
+  it('in shuffle punta al PRIMO fresco, non al brano dopo l\'indice corrente', () => {
+    // Fine giro shuffle: il corrente può essere a metà coda (qui indice 1).
+    // queueIndex+1 riprenderebbe 'c' — già suonato — invece del primo fresco.
+    const r = appendRadioFresh(q('a', 'b', 'c', 'd'), 1, q('f1', 'f2'));
+    expect(r.queue.map((t) => t.videoId)).toEqual(['a', 'b', 'c', 'd', 'f1', 'f2']);
+    expect(r.queueIndex).toBe(4);
+    expect(r.queue[r.queueIndex].videoId).toBe('f1');
+  });
+
+  it('il trim lascia 25 brani di cronologia ma tiene il primo fresco all\'indice', () => {
+    const old = q(...Array.from({ length: 30 }, (_, i) => `old${i}`));
+    const fresh = q(...Array.from({ length: 15 }, (_, i) => `fresh${i}`));
+    const r = appendRadioFresh(old, 7, fresh);
+    expect(r.queueIndex).toBe(25);
+    expect(r.queue[r.queueIndex].videoId).toBe('fresh0');
+    expect(r.queue).toHaveLength(40);
+    expect(r.queue[0].videoId).toBe('old5'); // cadono solo i brani oltre la finestra
   });
 });

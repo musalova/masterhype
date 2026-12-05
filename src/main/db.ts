@@ -287,7 +287,8 @@ export function initDb(): void {
     );
     -- Cache risoluzione videoId per i motori (stazioni/radio/suggerimenti):
     -- "artista|titolo" normalizzato → videoId. video_id='' = irrisolvibile
-    -- (cache negativa breve: non ri-cercare ogni volta ciò che YT non ha).
+    -- accertato (ricerca completata senza match; timeout/errori di rete NON
+    -- vengono scritti: sarebbero falsi negativi lunghi due giorni).
     CREATE TABLE IF NOT EXISTS vid_cache (
       k TEXT PRIMARY KEY,
       video_id TEXT NOT NULL,

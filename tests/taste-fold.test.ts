@@ -72,6 +72,15 @@ describe('annulPlaysForSkips — lo skip annulla il play che ha aperto l\u2019as
     const other = annulPlaysForSkips([ev('play', T), { ...ev('skip', T + 5_000), videoId: 'altro', artist: 'B', title: 'U' }]);
     expect(other.map((e) => e.type)).toEqual(['play', 'skip']);
   });
+  it('playedS estende la finestra per gli skip su brani lunghi', () => {
+    // Play registrato ~1s dopo l'avvio, skip dopo 330s suonati: distanza
+    // reale 329s — oltre i 300s fissi, dentro la finestra adattiva (360s).
+    const out = annulPlaysForSkips([
+      ev('play', T),
+      { ...ev('skip', T + 329_000), playedS: 330 },
+    ]);
+    expect(out.map((e) => e.type)).toEqual(['skip']);
+  });
   it('hide annulla come skip; ogni skip consuma UN solo play (il più recente)', () => {
     const out = annulPlaysForSkips([ev('play', T), ev('hide', T + 10_000)]);
     expect(out.map((e) => e.type)).toEqual(['hide']);

@@ -213,10 +213,10 @@ export interface AggEv {
 }
 
 // Eventi play/skip/hide/download espulsi dalla coda: annullamento play→skip
-// DENTRO la fetta prima del fold (stessa finestra SKIP_ANNUL_WINDOW del
-// read-path). Errore di bordo documentato: un play nella fetta il cui skip
-// è ancora in coda resta contato — finestra di 300s su fette vecchie di
-// settimane, trascurabile; e vale comunque meno del buco che si chiude.
+// DENTRO la fetta prima del fold (stessa finestra adattiva del read-path).
+// Errore di bordo documentato: un play nella fetta il cui skip è ancora in
+// coda resta contato — finestra di pochi minuti su fette vecchie di settimane,
+// trascurabile; e vale comunque meno del buco che si chiude.
 export function compactEvents(items: AggEv[]): void {
   if (!items.length) return;
   const agg = loadAgg();

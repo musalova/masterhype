@@ -91,6 +91,18 @@ describe('affinità / contesto / co-ascolti dal log pendente', () => {
     data.set('mh-aff-cache:u1', JSON.stringify({ at: now, rows: [[trackBaseKey('d', 'storica'), 2.5]] }));
     expect(localAffinity().get(trackBaseKey('d', 'storica'))).toBeCloseTo(2.5, 5);
   });
+  it('brano lungo abbandonato: parziale+skip restano un segnale negativo, mai complete+skip', () => {
+    const now = Date.now();
+    data.set('mh-pending-events:u1', JSON.stringify([
+      { artist: 'Long Phone', title: 'Suite', videoId: 'lp1', type: 'play', ts: now - 299_000 },
+      { artist: 'Long Phone', title: 'Suite', videoId: 'lp1', type: 'skip', ts: now, playedS: 300 },
+    ]));
+    data.set('mh-pending-listen:u1', JSON.stringify([
+      { artist: 'Long Phone', title: 'Suite', videoId: 'lp1', playedS: 300, durationS: 720, ts: now },
+    ]));
+    expect(localTaste('artist').find((x) => x.value === 'long phone')!.weight).toBeCloseTo(-1, 3);
+    expect(localAffinity().get(trackBaseKey('long phone', 'suite'))!).toBeCloseTo(-1.5 + 0.2, 5);
+  });
   it('localContextBoosts: chi ascolti in questa fascia oraria boosta, altrove no', () => {
     const base = new Date();
     base.setHours(20, 0, 0, 0);

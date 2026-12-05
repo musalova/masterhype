@@ -13,6 +13,7 @@ import { getDb } from '../db';
 import { bumpTaste, tasteProfile } from './library';
 import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT, AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, trackBaseKey, decayedWeight } from '../../shared/taste';
 import { charts } from './ytmusic';
+import { mapLimit } from './util';
 import { deezerChart, deezerArtistTop, itunesArtistGenre } from './sources';
 import { getSettings } from '../settings';
 import type { OnboardArtist } from '../../shared/types';
@@ -62,7 +63,7 @@ export interface ListenReport {
   playedS: number; durationS?: number; ts?: number; eid?: string;
 }
 
-// Regola: ≥85% (o ≥4 min) = 'complete' (+1.2 sull'artista, come un mezzo like).
+// Regola: ≥85% (o ≥4 min se la durata è ignota) = 'complete' (+1.2 sull'artista, come un mezzo like).
 // 25-85% = 'partial' (registrato, peso 0: informa l'affinità del brano).
 // <25% con meno di 30s = già coperto dallo 'skip' del renderer: qui si ignora.
 export function recordListen(r: ListenReport, u: number): void {
@@ -246,15 +247,16 @@ export async function onboardArtists(): Promise<OnboardArtist[]> {
   // junkArtist per i canali-uploader (parità col telefono), genere iTunes per
   // i "children" che i junk-word non coprono (cache persistente, si paga una
   // volta sola). I classici curati non vanno verificati.
+  const entries = [...seen.entries()];
+  const genres = await mapLimit(entries, 4, async ([k, a]) =>
+    curated.has(k) ? null : await itunesArtistGenre(a.name).catch(() => null));
   const out: OnboardArtist[] = [];
-  for (const [k, a] of seen) {
-    if (junkArtist(a.name)) continue;
-    if (!curated.has(k)) {
-      const g = await itunesArtistGenre(a.name).catch(() => null);
-      if (g && /children|kids|baby|lullab|toddler|nursery/i.test(g)) continue;
-    }
+  entries.forEach(([, a], i) => {
+    const g = genres[i];
+    if (junkArtist(a.name, { verifiedArtist: !!g })) return;
+    if (g && /children|kids|baby|lullab|toddler|nursery/i.test(g)) return;
     out.push(a);
-  }
+  });
   return out.slice(0, 36);
 }
 

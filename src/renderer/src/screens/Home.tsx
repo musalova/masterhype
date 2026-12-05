@@ -13,7 +13,7 @@ import { STATIONS } from '../../../shared/types';
 import type { AppStats, TrackRef, OnboardArtist, SuggestedTrack } from '../../../shared/types';
 import { offlineSuggest, cleanTags } from '../offlineRec';
 import { queuePlOp } from '../pendingSync';
-import { junkArtist } from '../../../shared/taste';
+import { junkTrack, displayTag } from '../../../shared/taste';
 
 const CACHE_TTL = 10 * 60 * 1000; // Home: cache 10 min — il refetch dei suggerimenti è lento
 
@@ -82,7 +82,7 @@ function MixPoster({ tag, i }: { tag: string; i: number }) {
       className="poster text-left w-40" title={`Il meglio di ${tag} sui tuoi gusti`}>
       <div className={`station-art poster-img w-40 h-40 relative bg-gradient-to-br ${grads[i % grads.length]} flex flex-col justify-end p-4`}>
         <AudioLines size={40} className="absolute top-2 right-2 text-white/20 rotate-12" />
-        <div className="font-bold text-sm text-white drop-shadow leading-tight capitalize">Mix {tag}</div>
+        <div className="font-bold text-sm text-white drop-shadow leading-tight">Mix {displayTag(tag)}</div>
         <div className="poster-veil">
           <span className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-xl">
             <ListMusic size={17} />
@@ -111,9 +111,11 @@ function Onboarding({ onDone }: { onDone: () => void }) {
       import('../direct').then(({ directCharts }) => directCharts()).then((charts) => {
         const seen = new Set<string>();
         // Le chart dirette YouTube non hanno il filtro anti-children/curato
-        // dell'onboarding PC: almeno i canali-compilation noti (junkArtist,
-        // stessa blacklist delle scalette) non devono finire tra i seed.
-        setArtists(charts.map((t) => t.artist ?? '').filter((a) => a && !junkArtist(a) && !seen.has(a) && !!seen.add(a)).slice(0, 20)
+        // dell'onboarding PC: almeno i canali-compilation noti non devono
+        // finire tra i seed. Titolo+durata contano: una parola-tema nel nome
+        // dell'artista non basta più a scartare musica vera.
+        setArtists(charts.filter((t) => t.artist && !junkTrack(t.artist, t.title, t.durationS))
+          .map((t) => t.artist).filter((a) => a && !seen.has(a) && !!seen.add(a)).slice(0, 20)
           .map((name) => ({ name })));
       }).catch(() => {})
     ).finally(() => setLoaded(true));
@@ -335,7 +337,7 @@ export default function Home() {
           <div className="relative p-5 pb-5 md:p-8 md:pb-7 max-w-2xl">
             <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
               <div className="text-[11px] font-bold tracking-[0.25em] text-accent uppercase mb-2 flex items-center gap-2">
-                <Sparkles size={12} /> {greet}<span className="max-md:hidden"> — scelto per te</span>
+                <Sparkles size={12} /> Scelto per te
               </div>
               <h1 className="hero-title text-3xl md:text-4xl font-black tracking-tight leading-tight">{hero.title}</h1>
               <div className="text-base text-white/85 mt-1.5 font-medium">{hero.artist}</div>
@@ -352,7 +354,7 @@ export default function Home() {
                 </button>
                 {!isStandalone() && (
                   <button onClick={() => void useApp.getState().downloadToCd(hero)}
-                    className="btn-hero btn-hero-ghost max-md:!hidden" title="Scarica e aggiungi al CD">
+                    className="btn-hero btn-hero-ghost" title="Scarica e aggiungi al CD">
                     <Plus size={18} /> CD
                   </button>
                 )}

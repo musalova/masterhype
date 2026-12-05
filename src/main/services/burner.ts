@@ -26,17 +26,17 @@ export function isBurning(): boolean { return blockerId != null || burnMutex; }
 function burnStart(): void {
   if (blockerId == null) blockerId = powerSaveBlocker.start('prevent-app-suspension');
 }
-function burnEnd(ok: boolean, name: string): void {
+function blockerStop(): void {
   if (blockerId != null) { try { powerSaveBlocker.stop(blockerId); } catch { /* */ } blockerId = null; }
+}
+function osNotify(body: string): void {
   try {
-    if (Notification.isSupported()) {
-      new Notification({
-        title: 'MasterHype',
-        body: ok ? `"${name}" masterizzato — il CD è pronto!` : `Masterizzazione di "${name}" fallita`,
-        silent: false,
-      }).show();
-    }
+    if (Notification.isSupported()) new Notification({ title: 'MasterHype', body, silent: false }).show();
   } catch { /* notifiche non disponibili */ }
+}
+function burnEnd(ok: boolean, name: string): void {
+  blockerStop();
+  osNotify(ok ? `"${name}" masterizzato — il CD è pronto!` : `Masterizzazione di "${name}" fallita`);
 }
 
 export async function listDrives(): Promise<DriveInfo[]> {
@@ -64,6 +64,13 @@ function assertTempSpace(needBytes: number): void {
   } catch (e) {
     if (e instanceof Error && e.message.startsWith('Spazio')) throw e; // statfs non supportato: si prova comunque
   }
+}
+
+// Stima conservativa dell'immagine data CD: ogni file occupa settori interi
+// da 2048 byte; voci directory/joliet e metadati ISO aggiungono overhead.
+export function dataCdImageBytes(fileBytes: number[]): number {
+  return fileBytes.reduce((s, n) => s + Math.ceil(n / 2048) * 2048, 0)
+    + fileBytes.length * 4096 + 2 * 1024 * 1024;
 }
 
 function stageDataDir(tracks: LibraryTrack[]): string {
@@ -193,10 +200,18 @@ async function burnDataInner(driveId: string, tracks: LibraryTrack[], name: stri
   // hardlink (zero copia), altrove copia vera — la vecchia stima
   // kbps×durata era in kilobyte e sottostimava lo spazio di ~1000×
   const tempDev = statSync(tmpdir()).dev;
-  assertTempSpace(tracks.reduce((s, t) => {
-    const st = statSync(t.filePath);
-    return s + (st.dev === tempDev ? 0 : st.size);
-  }, 0));
+  const sizes = tracks.map((t) => statSync(t.filePath));
+  assertTempSpace(sizes.reduce((s, st) => s + (st.dev === tempDev ? 0 : st.size), 0));
+  // Capienza del DATA CD prima dello staging: byte reali arrotondati ai
+  // settori da 2048 + overhead ISO/Joliet approssimato. BurnHelper resta la
+  // verifica finale, ma l'errore ora arriva prima di copie/hardlink inutili.
+  const drive0 = (await listDrives()).find((d) => d.id === driveId);
+  if (drive0 && !drive0.mediaPresent) throw new Error('Nessun disco nel masterizzatore');
+  if (drive0 && !drive0.mediaBlank) throw new Error('Il disco non è vuoto — cancellalo o inserisci un CD vergine');
+  const dataBytes = dataCdImageBytes(sizes.map((st) => st.size));
+  if (drive0?.freeSectors && dataBytes > drive0.freeSectors * 2048) {
+    throw new Error(`I file (${Math.ceil(dataBytes / 1048576)} MB) non entrano nel disco (~${Math.floor(drive0.freeSectors * 2048 / 1048576)} MB) — togli brani e riprova`);
+  }
   const dir = stageDataDir(tracks);
   const listFile = join(tmpdir(), `mh-list-${jobId}.txt`);
   burnStart();
@@ -230,13 +245,25 @@ export async function eraseDisc(driveId: string, full: boolean): Promise<void> {
 async function eraseDiscInner(driveId: string, full: boolean): Promise<void> {
   const jobId = randomUUID();
   const send = (p: Partial<BurnProgress>) => notify(IPC.burnEvent, { jobId, ...p });
-  // la fase 'write' del helper va mostrata come preparazione, non "Scrittura"
-  const remap = (p: Partial<BurnProgress>) => send({ ...p, phase: p.phase === 'write' ? 'prepare' : p.phase });
+  // Helper vecchi segnalavano 'write': in erase è cancellazione, non scrittura
+  const remap = (p: Partial<BurnProgress>) => send({ ...p, phase: p.phase === 'write' ? 'erase' : p.phase });
+  // La cancellazione completa dura 20-40 minuti: senza il blocco il PC può
+  // andare in sospensione a metà e rovinare il disco — stessa protezione
+  // della masterizzazione, più notifica di fine operazione.
+  burnStart();
+  let ok = false;
   try {
+    send({ phase: 'erase', percent: 0, message: full ? 'Cancellazione completa in corso…' : 'Cancellazione veloce in corso…' });
     await runHelper(['erase', '--drive', driveId, ...(full ? ['--full'] : [])], remap, 0);
+    ok = true;
   } catch (e) {
     report('burn', { message: `erase${full ? ' full' : ''}: ${e instanceof Error ? e.message : e}` });
     throw e;
+  } finally {
+    blockerStop();
+    osNotify(ok
+      ? full ? 'Cancellazione completa terminata — il CD-RW è pronto per essere riscritto' : 'CD-RW cancellato — pronto per essere riscritto'
+      : 'Cancellazione del CD-RW fallita');
   }
 }
 

@@ -275,18 +275,19 @@ const saneTs = (ts: number | undefined): number => {
 };
 
 // Il segnale di un artista sul profilo: peso diretto + spillover al 35% sui
-// tag Last.fm e sul genere ID3 del file (stessa cascata in positivo e —
-// per la compensazione del play annullato — in negativo).
+// tag/genere noti dell'artista e sul genere ID3 del file (stessa cascata in
+// positivo e — per la compensazione del play annullato — in negativo).
 function applyArtistSignal(artist: string, weight: number, trackId: number | null, u: number): void {
   bumpTaste('artist', artist, weight, u);
-  // Deduzione dei generi: i tag Last.fm dell'artista seguono lo stesso segnale
-  // (like a Vasco → cresce "italian rock" → gli affini salgono nei suggerimenti).
+  // Deduzione dei generi: cascata Last.fm → iTunes → MusicBrainz (la STESSA di
+  // seedTaste e del gate di genere). Mai chiamare lastfmArtistTags diretto:
+  // senza chiave il profilo resterebbe muto mentre telefono e gate imparano.
   const a = artist;
   const d = weight * TAG_SPILL;
-  void import('./sources').then((s) => s.lastfmArtistTags(a))
+  void import('./sources').then((s) => s.artistGenreTags(a))
     .then((tags) => { for (const t of tags.slice(0, 3)) bumpTaste('tag', t, d, u); })
     .catch(() => { /* tag opzionali */ });
-  // Senza Last.fm i tag restano vuoti: il genere ID3 del file è il fallback
+  // Il genere ID3 del file resta un segnale proprio (gratuito e offline).
   if (trackId) {
     const g = getDb().prepare('SELECT genre FROM tracks WHERE id=?').get(trackId) as { genre: string | null } | undefined;
     if (g?.genre) bumpTaste('genre', g.genre, d, u);

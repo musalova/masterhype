@@ -21,6 +21,22 @@ const rl = (videoId: string): RemoteLike => ({
   videoId, title: `Liked ${videoId}`, artist: 'Art', ts: 0,
 });
 
+const withLocalStorage = async (fn: (data: Map<string, string>) => Promise<void>): Promise<void> => {
+  const data = new Map<string, string>();
+  const g = globalThis as Record<string, unknown>;
+  const prev = g.localStorage;
+  g.localStorage = {
+    getItem: (k: string) => (data.has(k) ? data.get(k)! : null),
+    setItem: (k: string, v: string) => { data.set(k, String(v)); },
+    removeItem: (k: string) => { data.delete(k); },
+    clear: () => data.clear(),
+  };
+  try { await fn(data); } finally {
+    if (prev === undefined) delete g.localStorage;
+    else g.localStorage = prev;
+  }
+};
+
 describe('fallback offline — brani piaciuti', () => {
   it('unisce like di libreria e like remoti non scaricati', () => {
     const library = [lib({ id: 1, videoId: 'a', liked: true }), lib({ id: 2, videoId: 'b' })];
@@ -53,6 +69,35 @@ describe('fallback offline — suggest', () => {
     expect(new Set(ids).size).toBe(ids.length); // niente duplicati
     for (const t of s) { expect(t.reason).toBeTruthy(); expect(t.score).toBeGreaterThan(0); }
   });
+  it('cap per artista: la shelf offline non è monopolizzata da un solo nome', async () => {
+    const library = [
+      ...Array.from({ length: 5 }, (_, i) => lib({
+        id: i + 1, videoId: `m${i}`, title: `Mono ${i}`, artist: 'Mono Act', playCount: 100 - i,
+      })),
+      lib({ id: 10, videoId: 'other', title: 'Other Song', artist: 'Other Act', playCount: 1 }),
+    ];
+    const s = await offlineSuggest(library, []);
+    const mono = s.filter((t) => t.artist === 'Mono Act');
+    expect(mono.length).toBeGreaterThan(0);
+    expect(mono.length).toBeLessThanOrEqual(3);
+    expect(s.some((t) => t.artist === 'Other Act')).toBe(true);
+  });
+
+  it('non ripropone un brano presente nei recenti offline', async () => {
+    await withLocalStorage(async (data) => {
+      data.set('mh-pending-events:u1', JSON.stringify([
+        { artist: 'Hot Act', title: 'Hot Song', videoId: 'hot', type: 'play', ts: Date.now() },
+      ]));
+      const library = [
+        lib({ id: 1, videoId: 'hot', title: 'Hot Song', artist: 'Hot Act', playCount: 50 }),
+        lib({ id: 2, videoId: 'other', title: 'Other Song', artist: 'Other Act', playCount: 10 }),
+      ];
+      const s = await offlineSuggest(library, []);
+      expect(s.every((t) => t.videoId !== 'hot')).toBe(true);
+      expect(s.some((t) => t.videoId === 'other')).toBe(true);
+    });
+  });
+
   it('libreria vuota e nessun like → lista vuota, non crash', async () => {
     expect(await offlineSuggest([], [])).toEqual([]);
   });

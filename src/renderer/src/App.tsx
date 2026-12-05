@@ -86,7 +86,7 @@ function OfflineBanner() {
           className="relative z-[60] shrink-0 overflow-hidden bg-amber-500/90 text-black md:rounded-xl">
           <div className="flex items-center justify-center gap-2.5 px-4 py-1.5 text-xs font-medium">
             <WifiOff size={13} className="shrink-0" />
-            <span className="truncate">{msg}</span>
+            <span className="min-w-0 leading-snug">{msg}</span>
             <button onClick={retryNow} className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/15 hover:bg-black/25 font-bold">
               <RefreshCw size={11} /> Riprova
             </button>

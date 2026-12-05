@@ -53,6 +53,11 @@ describe('completamento ascolto', () => {
     expect(db.prepare("SELECT 1 FROM events WHERE video_id='v3'").get()).toBeUndefined();
     expect(db.prepare("SELECT 1 FROM taste_profile WHERE value='x'").get()).toBeUndefined();
   });
+  it('brano lungo: 5 minuti su 12 restano partial (niente +1.2 contraddittorio)', () => {
+    engine.recordListen({ artist: 'Long Partial', title: 'Suite', videoId: 'vlongpartial', playedS: 300, durationS: 720 }, 23);
+    expect((db.prepare("SELECT type FROM events WHERE video_id='vlongpartial'").get() as { type: string }).type).toBe('partial');
+    expect(db.prepare("SELECT 1 FROM taste_profile WHERE user_id=23 AND value='long partial'").get()).toBeUndefined();
+  });
 });
 
 describe('co-occorrenza', () => {

@@ -20,6 +20,7 @@ const GENRES: Record<string, string[]> = {
   'elisa': ['italian', 'pop', 'singer-songwriter'],
   'jovanotti': ['italian', 'pop', 'hip hop'],
   'gemelli diversi': ['italian', 'pop'],
+  'modern jazz quartet': ['jazz', 'bebop'],
 };
 
 const MB: Record<string, string[]> = {
@@ -42,6 +43,7 @@ const PRIMARY: Record<string, string> = {
   'elisa': 'Pop',
   'jovanotti': 'Pop',
   'gemelli diversi': 'Pop',
+  'modern jazz quartet': 'Jazz',
 };
 
 vi.mock('../src/main/db', () => ({ getDb: () => ({ prepare: () => ({ get: () => undefined, all: () => [], run: () => ({}) }) }) }));
@@ -71,6 +73,7 @@ vi.mock('../src/main/services/ytmusic', () => ({
     { videoId: 'vCal', title: 'One Kiss', artist: 'Calvin Harris', durationS: 214 },
     { videoId: 'vBru', title: 'Uptown Funk', artist: 'Bruno Mars', durationS: 270 },
     { videoId: 'vWee', title: 'Blinding Lights', artist: 'The Weeknd', durationS: 200 },
+    { videoId: 'vMjq', title: 'Django', artist: 'Modern Jazz Quartet', durationS: 320 },
   ],
 }));
 vi.mock('../src/main/services/sources', () => ({
@@ -111,6 +114,11 @@ describe('stazioni PC senza chiave Last.fm: gate di genere', () => {
     expect(artists).not.toContain('guns n roses'); // 'rock' non collima coi tag della festa
     expect(artists).toContain('dua lipa');
     expect(out.length).toBeGreaterThan(5);
+  });
+
+  it('"Jazz": il nome del tema dentro un artista vero non lo scarta più', async () => {
+    const out = await stationTracks(1, 'jazz');
+    expect(out.some((t) => t.artist === 'Modern Jazz Quartet' && t.title === 'Django')).toBe(true);
   });
 
   it('artista senza info di genere: beneficio del dubbio (resta)', async () => {

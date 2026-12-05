@@ -14,6 +14,7 @@ vi.mock('electron', () => ({ app: { getPath: () => TMP } }));
 import { initDb, getDb } from '../src/main/db';
 import { initSettings } from '../src/main/settings';
 import { itunesArtistGenre, mbArtistTags, artistGenreTags } from '../src/main/services/sources';
+import { recordEvent } from '../src/main/services/library';
 
 const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
@@ -21,7 +22,12 @@ vi.stubGlobal('fetch', fetchMock);
 const jsonOk = (body: unknown) => ({ ok: true, json: async () => body }) as Response;
 
 describe('gate di genere senza chiave Last.fm', () => {
-  beforeAll(() => { initDb(); initSettings(); fetchMock.mockReset(); });
+  beforeAll(async () => {
+    initDb(); initSettings(); fetchMock.mockReset();
+    // recordEvent arricchisce via import dinamico di engine/ytmusic: precaricare
+    // fuori dal test evita che il costo di trasformazione mangi il timeout sotto carico.
+    await import('../src/main/services/engine');
+  });
   afterAll(() => vi.unstubAllGlobals());
 
   it('iTunes: match norm esatto preferito al primo risultato', async () => {
@@ -65,6 +71,20 @@ describe('gate di genere senza chiave Last.fm', () => {
     expect(await mbArtistTags('Obscure Act')).toEqual(['italian', 'cantautori']);
     expect(fetchMock.mock.calls.length).toBe(n);
   });
+
+  it('spillover dei segnali: senza chiave il gusto passa da iTunes, non solo da Last.fm', async () => {
+    // Integrazione end-to-end offline: recordEvent → applyArtistSignal →
+    // artistGenreTags reale → fetch iTunes mockata. Prima del fix library.ts
+    // interrogava lastfmArtistTags diretto e qui non cresceva nulla.
+    fetchMock.mockResolvedValue(jsonOk({ results: [{ artistName: 'Spill Cascade Act', primaryGenreName: 'Rock' }] }));
+    recordEvent(null, 'Spill Cascade Act', 'like', { title: 'Signal Song', videoId: 'spill-gate-v1' }, 42);
+    await vi.waitFor(() => {
+      const row = getDb().prepare("SELECT weight FROM taste_profile WHERE kind='tag' AND value='rock' AND user_id=42")
+        .get() as { weight: number } | undefined;
+      expect(row?.weight ?? 0).toBeGreaterThan(1); // like 3 × TAG_SPILL 0.35
+    }, { timeout: 2500, interval: 25 });
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('itunes.apple.com'))).toBe(true);
+  }, 10000);
 
   // ULTIMO: il breaker resta marcato nello stato del modulo per tutta la suite.
   it('iTunes 4xx → breaker persistente: smette di chiamare', async () => {

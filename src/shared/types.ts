@@ -10,6 +10,7 @@ export interface TrackRef {
   thumbnail?: string;
   source: 'ytmusic' | 'youtube' | 'library';
   filePath?: string;
+  verifiedArtist?: boolean; // artista già risolto da catalogo (metadato motore, non UI)
 }
 
 export interface LibraryTrack extends TrackRef {
@@ -127,12 +128,13 @@ export type BurnKind = 'audio' | 'data' | 'erase';
 
 export interface BurnProgress {
   jobId: string;
-  phase: 'prepare' | 'write' | 'finalize' | 'done' | 'error';
+  phase: 'prepare' | 'write' | 'finalize' | 'erase' | 'done' | 'error';
   percent: number;
   currentTrack?: string;
   trackIndex?: number;
   trackCount?: number;
   message?: string;
+  etaS?: number; // secondi residui stimati (cancellazione CD-RW, da IMAPI)
 }
 
 export type DownloadStatus = 'queued' | 'downloading' | 'converting' | 'tagging' | 'done' | 'error';

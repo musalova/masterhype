@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { TrendingUp, RefreshCw, Gem, Globe, Search as SearchIcon } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { api } from '../api';
+import { api, isRemote } from '../api';
+import { isOnline } from '../remote';
 import { useApp } from '../store';
 import { usePersistedState } from '../persist';
 import TrackRow from '../components/TrackRow';
@@ -77,7 +78,7 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
 
       <div className="bg-panel border border-line rounded-xl divide-y divide-line/50">
         {asTracks.map((it, i) => (
-          <motion.div key={it.title + it.artist} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: Math.min(i * 0.02, 0.5) }}
+          <motion.div key={it.title + it.artist} initial={{ opacity: isRemote() && !isOnline() ? 1 : 0 }} animate={{ opacity: 1 }} transition={{ delay: isRemote() && !isOnline() ? 0 : Math.min(i * 0.02, 0.5) }}
             className="relative">
             {/* Righe uniformi: TrackRow per i riproducibili; le righe solo-Deezer
                 (senza videoId) cercano su YT Music al click, con lo stesso layout */}

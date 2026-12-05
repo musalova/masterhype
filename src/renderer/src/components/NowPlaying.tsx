@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion, Reorder, useDragControls } from 'framer-motion';
-import { X, Disc3, VideoOff, Radio, Trash2, Shuffle, Repeat, Repeat1, Moon, Maximize2, Minimize2, PictureInPicture2, Clapperboard, PanelRightOpen, Volume2, VolumeX, Play, Pause, SkipBack, SkipForward, Loader2, Heart, ThumbsDown, GripVertical } from 'lucide-react';
+import { X, Disc3, VideoOff, Radio, Trash2, Shuffle, Repeat, Repeat1, Moon, Maximize2, Minimize2, PictureInPicture2, Clapperboard, PanelRightOpen, Volume2, VolumeX, Waves, Play, Pause, SkipBack, SkipForward, Loader2, Heart, ThumbsDown, GripVertical } from 'lucide-react';
 import { usePersistedState, useDeviceState } from '../persist';
 import { MUTED_KEY } from '../storePersist';
 import { api } from '../api';
@@ -204,6 +204,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const [lyrLoading, setLyrLoading] = useState(true);
   const [vSrc, setVSrc] = useState<string | null>(null);
   const [vFail, setVFail] = useState(false);
+  const [vReady, setVReady] = useState(false);
   const [tab, setTab] = useState<'lyr' | 'queue'>('lyr');
   const [mode, setMode] = usePersistedState<'cinema' | 'split'>('mh-pref-npmode', 'split');
   const [hd, setHd] = usePersistedState('mh-pref-videohd', false);
@@ -226,6 +227,8 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const toggleShuffle = useApp((s) => s.toggleShuffle);
   const cycleRepeat = useApp((s) => s.cycleRepeat);
   const toggleRadio = useApp((s) => s.toggleRadio);
+  const crossfade = useApp((s) => s.player.crossfade);
+  const toggleCrossfade = useApp((s) => s.toggleCrossfade);
   const npToggle = useApp((s) => s.toggle);
   const npPrev = useApp((s) => s.prev);
   const npNext = useApp((s) => s.next);
@@ -291,11 +294,13 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
 
   // Video: stream video-only via yt-dlp; qualità 720 o 1080 (HD) — solo se l'ID è un videoId YouTube valido
   useEffect(() => {
-    setVSrc(null); setVFail(false);
+    setVSrc(null); setVFail(false); setVReady(false);
     if (!hasVid) return;
     let dead = false;
-    api().yt.videoUrl(cur.videoId, hd ? 1080 : 720)
-      .then((u) => { if (!dead) setVSrc(u); })
+    Promise.race([
+      api().yt.videoUrl(cur.videoId, hd ? 1080 : 720),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('video timeout')), 9000)),
+    ]).then((u) => { if (!dead) { if (u) setVSrc(u); else setVFail(true); } })
       .catch(() => { if (!dead) setVFail(true); });
     return () => { dead = true; };
   }, [cur.videoId, hd]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -312,6 +317,16 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
     if (!vEl || !vSrc) return;
     if (Math.abs(vEl.currentTime - time) > 0.35) { try { vEl.currentTime = time; } catch { /* stream non seekabile */ } }
   }, [time, vSrc, vEl]);
+
+  // Anche un URL risolto può non produrre mai un frame (4G caduto, googlevideo
+  // appeso): dopo 9s senza dati si torna alla copertina invece del box nero.
+  useEffect(() => {
+    if (!vSrc || vReady || !playing) return;
+    const t = setTimeout(() => {
+      if (!vEl || vEl.readyState < 3) { setVSrc(null); setVFail(true); }
+    }, 9000);
+    return () => clearTimeout(t);
+  }, [vSrc, vReady, playing, vEl]);
 
   // Riga attiva del testo sincronizzato (+0.4s di anticipo per leggere in tempo)
   const synced = lyrics?.synced;
@@ -343,13 +358,15 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
     <motion.div key={cur.videoId ?? 'none'} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.4, ease: 'easeOut' }}
       className="relative w-full h-full flex items-center justify-center">
-      {vSrc ? (
+      {vSrc && (
         <video ref={setVEl} src={vSrc} muted playsInline autoPlay={playing}
           onLoadedMetadata={(e) => { e.currentTarget.muted = true; try { e.currentTarget.currentTime = time; } catch { /* */ } }}
+          onCanPlay={() => setVReady(true)}
           onError={() => { setVSrc(null); setVFail(true); }}
-          className={`max-w-full max-h-full bg-black object-contain ${cinema ? 'w-full h-full' : 'rounded-2xl shadow-[0_30px_80px_-20px_rgba(0,0,0,.9)]'}`}
+          className={`max-w-full max-h-full bg-black object-contain ${cinema ? 'w-full h-full' : 'rounded-2xl shadow-[0_30px_80px_-20px_rgba(0,0,0,.9)]'} ${vReady ? '' : 'absolute opacity-0 pointer-events-none'}`}
           style={cinema ? undefined : { boxShadow: `0 30px 90px -20px rgba(0,0,0,.9), 0 0 120px -30px rgba(${rgb},.55)` }} />
-      ) : (
+      )}
+      {(!vSrc || !vReady) && (
         <div className="relative">
           <div className="w-64 h-64 md:w-80 md:h-80 rounded-3xl bg-panel2 overflow-hidden flex items-center justify-center"
             style={{ boxShadow: `0 30px 90px -20px rgba(0,0,0,.9), 0 0 140px -30px rgba(${rgb},.6)` }}>
@@ -359,7 +376,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
                   icon={<Disc3 size={80} className={`text-dim ${playing ? 'spin-slow text-accent' : ''}`} />} />
               : <Disc3 size={80} className={`text-dim ${playing ? 'spin-slow text-accent' : ''}`} />}
           </div>
-          {hasVid && !vSrc && !vFail && (
+          {hasVid && !vReady && !vFail && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/35 rounded-3xl"><div className="eq"><i /><i /><i /><i /></div></div>
           )}
           {(vFail || !hasVid) && (
@@ -382,7 +399,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   return (
     <motion.div ref={rootRef} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }}
       transition={{ duration: 0.22 }} onMouseMove={wake} onTouchStart={wake} onPointerDown={wake} onClick={wake}
-      className={`fixed inset-x-0 top-0 z-40 flex flex-col overflow-hidden bg-bg ${fs ? 'bottom-0' : 'bottom-20 max-md:bottom-[calc(var(--mobile-nav-height)+64px)]'} ${hideUi ? 'cursor-none' : ''}`}>
+      className={`fixed inset-0 z-[80] flex flex-col overflow-hidden bg-bg ${hideUi ? 'cursor-none' : ''}`}>
       {/* Ambient light: due aloni col colore dominante, che respirano piano */}
       <div className="absolute inset-0 pointer-events-none transition-[background] duration-1000"
         style={{ background: `radial-gradient(60% 70% at 25% 20%, rgba(${rgb},${cinema ? .22 : .38}), transparent 65%), radial-gradient(50% 60% at 80% 85%, rgba(${rgb},${cinema ? .14 : .26}), transparent 65%), var(--color-bg)` }} />
@@ -407,6 +424,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
             aria-label={repeat === 'one' ? 'Ripeti brano' : repeat === 'all' ? 'Ripeti tutto' : 'Ripetizione off'}
             className={repeat !== 'off' ? 'text-accent' : 'text-white/60'}>{repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}</button>
           <button onClick={toggleRadio} title="Radio infinita" className={radio ? 'text-accent' : 'text-white/60'}><Radio size={16} /></button>
+          <button onClick={toggleCrossfade} title={crossfade ? 'Dissolvenza attiva' : 'Attiva dissolvenza'} className={crossfade ? 'text-accent' : 'text-white/60'}><Waves size={16} /></button>
           <MobileSleep />
         </div>
         {/* Volume su mobile: la barra non ha lo slider (desktop sì) — qui è

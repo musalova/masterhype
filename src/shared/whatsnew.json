@@ -1,4 +1,12 @@
 {
+  "0.5.26": [
+    "Le radio delle stazioni non perdono più il tema: anche dopo tanti brani continuano a proporre musica coerente con la stazione scelta",
+    "Artisti veri come Roxy Music o Little Mix non vengono più scartati per errore da mix e stazioni, mentre i canali compilation vengono riconosciuti meglio",
+    "La ricerca mette in cima i brani che hai già: li riconosci subito e partono senza attese",
+    "Sul telefono la barra in basso ora ha il menu Altro con tutte le sezioni, e la dissolvenza tra i brani funziona anche lì",
+    "Su schermi piccoli la barra laterale non copre più il lettore e Ripeti non si ferma più quando ascolti un brano solo",
+    "Cancellare un CD-RW è più sicuro: il PC non va in sospensione a metà, e il CD MP3 ti dice subito se i brani non entrano nel disco"
+  ],
   "0.5.25": [
     "I gusti ora capiscono quando cambi idea: un brano saltato tanto tempo fa può tornare tra i suggerimenti invece di restare escluso per sempre",
     "Le tue canzoni più ascoltate non contano più quelle che salti",

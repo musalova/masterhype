@@ -27,7 +27,7 @@ const XF_SECONDS = 6; // durata della dissolvenza incrociata in coda al brano
 // sincronizzata PC↔telefono: attivato su desktop resterebbe attivo sul telefono
 // senza modo di spegnerlo. Stesso breakpoint del CSS → il pref vale solo dove
 // il controllo esiste.
-const xfAllowed = () => !window.matchMedia('(max-width: 767px)').matches;
+const xfAllowed = () => true; // la preferenza vale anche sul telefono (auto/cuffie)
 
 // Normalizzazione volume in anteprima: il main misura i LUFS dello stream con
 // ffmpeg (target -14, lo stesso loudnorm dei download) e qui applichiamo il
@@ -46,7 +46,7 @@ export default function PlayerBar() {
   const xfGen = useRef(0);   // invalida ramp di crossfade superate da un cambio traccia
   const xfDone = useRef(''); // videoId per cui il crossfade è già partito
   const manXf = useRef(-1);  // gen della dissolvenza da cambio manuale in corso (-1 = nessuna)
-  const healedOnce = useRef(new Set<string>()); // videoId già riparati in questa sessione
+  const healedOnce = useRef(new Map<string, number>()); // videoId → ultimo tentativo (TTL 6h, reset cambio rete)
   // Freno allo skip-cascade: se OGNI brano fallisce di fila (PC/rete/stream
   // rotti) la coda veniva svuotata a colpi di toast + next. Contiamo gli
   // errori consecutivi — reset quando un brano suona ≥30s — e dopo 3 di
@@ -251,6 +251,13 @@ export default function PlayerBar() {
     listen.current = { vid: cur?.videoId ?? '', t: cur ?? null, played: 0, last: 0, dur: 0, playSent: false };
   }, [cur?.videoId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    const resetHeal = () => healedOnce.current.clear();
+    window.addEventListener('online', resetHeal);
+    window.addEventListener('offline', resetHeal);
+    return () => { window.removeEventListener('online', resetHeal); window.removeEventListener('offline', resetHeal); };
+  }, []);
+
+  useEffect(() => {
     const onUnload = () => flushListen('unload'); // chiudere l'app non è uno skip
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
@@ -397,19 +404,23 @@ export default function PlayerBar() {
   }, [player.playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prefetch del brano successivo in coda: lo skip diventa quasi istantaneo.
-  // In modalità autonoma (PC giù) il prefetch costa una risoluzione COMPLETA
-  // (fino a 10 client × getBasicInfo + probe + BotGuard) per un brano che
-  // forse non verrà suonato → su 4G è traffico/batteria sprecati: si salta.
+  // In modalità autonoma il prefetch è economico: UN solo client YouTube e
+  // budget 8s dentro directPlayStream, con cache breve. Col PC su si scalda
+  // la cache server come prima. L'indice è quello reale di pickNextIndex:
+  // in shuffle queueIndex+1 era quasi sempre il brano sbagliato.
   useEffect(() => {
-    const nxt = player.queue[player.queueIndex + 1];
+    const ni = pickNextIndex(player);
+    const nxt = ni == null ? undefined : player.queue[ni];
     if (!nxt) return;
-    if (isRemote() && !isOnline()) return; // autonomo: niente prefetch costoso
     const lib = nxt as LibraryTrack;
     if (lib.filePath && lib.id) return; // già locale
     const s = useApp.getState();
     if (lib.id != null && s.phoneIds.has(lib.id)) return; // già sul telefono
     if (nxt.videoId && s.phoneIds.has(phoneVidId(nxt.videoId))) return;
-    const t = setTimeout(() => { void api().yt.streamUrl(nxt.videoId).catch(() => {}); }, 1200);
+    const t = setTimeout(() => {
+      if (isRemote() && !isOnline()) void import('../direct').then((m) => m.prefetchDirectStream(nxt.videoId)).catch(() => {});
+      else void api().yt.streamUrl(nxt.videoId).catch(() => {});
+    }, 1200);
     return () => clearTimeout(t);
   }, [player.current?.videoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -619,9 +630,10 @@ export default function PlayerBar() {
   // tentativo è partito (il caller non deve già saltare al brano successivo).
   const attemptHeal = (t: TrackRef & { local?: boolean }): boolean => {
     const vid = t.videoId;
-    if (healedOnce.current.has(vid)) return false;
+    const lastHeal = healedOnce.current.get(vid) ?? 0;
+    if (Date.now() - lastHeal < 6 * 3600_000) return false;
     if (t.filePath && !isRemote()) return false; // desktop: file locale morto = vero errore
-    healedOnce.current.add(vid);
+    healedOnce.current.set(vid, Date.now());
     // Se a morire era la copia sul telefono (SW morto a metà stream), l'URL
     // cache punta ancora lì: invalida per ri-risolvere (SW check → blob fallback)
     const pid = (t as LibraryTrack).id ?? (vid ? phoneVidId(vid) : null);
@@ -715,6 +727,24 @@ export default function PlayerBar() {
     }, 12_000);
   };
 
+  // Restart forzato dello STESSO brano (repeat 'all' su coda di un solo
+  // elemento): store.next non passa da play() perché il videoId immutato non
+  // ri-innesca l'effect di caricamento. Lo stream è già sull'elemento attivo:
+  // basta riavvolgere e ripartire.
+  useEffect(() => {
+    const f = () => {
+      const a = el();
+      if (!a?.src) return;
+      clearStall();
+      a.currentTime = 0;
+      setTime(0);
+      void a.play().catch(() => {});
+      pushMs(a);
+    };
+    window.addEventListener('mh-media-restart', f);
+    return () => window.removeEventListener('mh-media-restart', f);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Watchdog di caricamento: srcOf risolto ma l'elemento non arriva mai a
   // loadedmetadata (host che accetta TCP e non risponde, URL morto lento) —
   // 30s poi heal/skip, invece di spinner infinito.
@@ -741,10 +771,10 @@ export default function PlayerBar() {
   };
 
   return (
-    <div className="player-bar h-20 flex items-center gap-4 px-4 shrink-0 relative
+    <div className={`player-bar ${npOpen ? 'hidden' : 'flex'} h-20 items-center gap-4 px-4 shrink-0 relative
       max-md:h-[64px] max-md:px-2 max-md:gap-2 max-md:mb-[60px]
       before:absolute before:top-0 before:left-0 before:right-0 before:h-px
-      before:bg-gradient-to-r before:from-transparent before:via-accent/40 before:to-transparent">
+      before:bg-gradient-to-r before:from-transparent before:via-accent/40 before:to-transparent`}>
       {/* Due elementi audio: [0] e [1] si alternano a ogni crossfade */}
       {[0, 1].map((i) => (
         <audio key={i} ref={(r) => { elsRef.current[i] = r; }}
@@ -857,7 +887,7 @@ export default function PlayerBar() {
 
       <div className="w-64 flex items-center justify-end gap-2 max-md:w-auto">
         {loading && <div className="eq"><i /><i /><i /><i /></div>}
-        {streamWarn && (
+        {streamWarn && !cur?.filePath && (
           <span className="text-[10px] font-medium text-amber-400/90 whitespace-nowrap flex items-center"
             title={streamWarn === 'cascade'
               ? 'Le fonti YouTube stanno fallendo di continuo: se puoi, scarica i brani che ti servono'
@@ -886,9 +916,14 @@ export default function PlayerBar() {
             <ChevronUp size={17} />
           </button>
         )}
-        <button onClick={() => setQueueOpen((v) => !v)} title="In coda"
-          className={`transition-colors max-md:hidden ${queueOpen ? 'text-accent' : 'text-dim hover:text-txt'}`}>
+        <button onClick={() => setQueueOpen((v) => !v)} title="In coda" aria-label="Apri la coda"
+          className={`relative transition-colors ${queueOpen ? 'text-accent' : 'text-dim hover:text-txt'}`}>
           <ListMusic size={17} />
+          {player.queue.length > 1 && (
+            <span className="absolute -top-1.5 -right-1.5 min-w-3.5 h-3.5 px-0.5 rounded-full bg-accent text-white text-[8px] font-bold leading-[14px] text-center md:hidden">
+              {player.queue.length > 99 ? '99' : player.queue.length}
+            </span>
+          )}
         </button>
         {/* EQ visibile anche su mobile: è lì che serve in auto. Su APK vecchi
             (senza relay nativo) il pannello si apre ma segnala il limite. */}

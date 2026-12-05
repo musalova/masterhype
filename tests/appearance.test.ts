@@ -47,3 +47,15 @@ describe('appearance themes', () => {
     expect(document.documentElement.dataset).toMatchObject({ accent: 'violet', motion: 'off' });
   });
 });
+
+describe('sidebar desktop layout', () => {
+  it('keeps navigation and library inside a constrained scroll region, with the profile chip pinned outside', () => {
+    const src = readFileSync(new URL('../src/renderer/src/components/Sidebar.tsx', import.meta.url), 'utf8');
+    const cls = src.match(/className="(sidebar-scroll[^"]*)"/)?.[1]?.split(/\s+/) ?? [];
+    for (const token of ['sidebar-scroll', 'flex-1', 'min-h-0', 'overflow-y-auto', 'overflow-x-hidden']) expect(cls).toContain(token);
+    expect(src).toMatch(/<LibrarySection \/>\s*<\/div>\s*<UserChip \/>/);
+  });
+  it('makes the scroll wrapper transparent to the mobile bottom bar layout', () => {
+    expect(css).toMatch(/\.sidebar-scroll\s*\{\s*display:\s*contents;?\s*\}/);
+  });
+});

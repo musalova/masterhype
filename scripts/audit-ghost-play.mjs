@@ -62,10 +62,23 @@ const ev = async expression => {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
   return r.result?.value;
 };
+const isNavCdpError = (e) => /navigated or closed|execution context/i.test(e?.message ?? String(e));
 const waitFor = async (expression, timeout = 12000) => {
   const start = Date.now();
-  while (Date.now() - start < timeout) { if (await ev(expression)) return true; await sleep(120); }
+  while (Date.now() - start < timeout) {
+    try { if (await ev(expression)) return true; }
+    catch (e) { if (!isNavCdpError(e)) throw e; } // il target sta navigando: riprova al prossimo tick
+    await sleep(120);
+  }
   return false;
+};
+// Chromium può chiudere la risposta di Page.reload mentre la navigazione è già
+// partita ("Inspected target navigated or closed"): il reload è comunque
+// avvenuto, quindi quel solo errore è atteso e non deve abortire l'audit.
+const reloadPage = async () => {
+  await send('Page.reload', { ignoreCache: true }).catch((e) => {
+    if (!isNavCdpError(e)) throw e;
+  });
 };
 const seedQueue = (queue, index = 0) => ev(
   `localStorage.setItem('mh-pref-queue', ${JSON.stringify(JSON.stringify({ queue, index, radio: false }))})`
@@ -98,7 +111,7 @@ try {
     { videoId: 'dead-stream-2', artist: 'A2', title: 'T2' },
     { videoId: 'dead-file-3', id: 999003, filePath: 'C:\\nonexistent\\c.mp3', artist: 'A3', title: 'T3' },
   ]);
-  await send('Page.reload', { ignoreCache: true });
+  await reloadPage();
   await waitFor(`!!window.__app && window.__app.getState().player.current?.videoId === 'dead-file-1'`);
   await armToastCount();
   await sleep(5000);
@@ -124,7 +137,7 @@ try {
     { videoId: 'dead-stream-2', artist: 'A2', title: 'T2' },
     { videoId: 'dead-file-3', id: 999003, filePath: 'C:\\nonexistent\\c.mp3', artist: 'A3', title: 'T3' },
   ]);
-  await send('Page.reload', { ignoreCache: true });
+  await reloadPage();
   await waitFor(`!!window.__app && window.__app.getState().player.current?.videoId === 'dead-file-1'`);
   await armToastCount();
   await sleep(4000); // primo fallimento da pausato: marcato
@@ -141,7 +154,7 @@ try {
 
   // ---- Fase C: coda sana in pausa → niente autoplay; Play suona davvero ----
   await seedQueue([{ videoId: 'ok-vid', artist: 'OK', title: 'OkTrack' }]);
-  await send('Page.reload', { ignoreCache: true });
+  await reloadPage();
   await waitFor(`!!window.__app && window.__app.getState().player.current?.videoId === 'ok-vid'`);
   await armToastCount();
   await sleep(3500);
@@ -157,7 +170,7 @@ try {
     { videoId: 'dead-stream-1', artist: 'D1', title: 'D1' },
     { videoId: 'dead-stream-2', artist: 'D2', title: 'D2' },
   ]);
-  await send('Page.reload', { ignoreCache: true });
+  await reloadPage();
   await waitFor(`!!window.__app && window.__app.getState().player.current?.videoId === 'dead-stream-1'`);
   await armToastCount();
   await sleep(4000);
@@ -169,5 +182,23 @@ try {
   check('D: play on failed track retries then brakes',
     await waitFor(`!window.__app.getState().player.playing`, 15000)
     && await ev(`window.__app.getState().player.queueIndex === 1 || window.__errToasts.some(t => t.includes('Riproduzione in pausa'))`), await errToasts());
+
+  // ---- Fase F: repeat 'all' su coda di UN brano → a fine brano riparte ----
+  // Regressione: next() richiamava play() con lo stesso videoId, gli effect di
+  // PlayerBar non si ri-innescavano e lo stream restava fermo in fondo.
+  await ev(`localStorage.setItem('mh-pref-player', JSON.stringify({ shuffle: false, repeat: 'all', radio: false }))`);
+  await seedQueue([{ videoId: 'ok-vid', artist: 'OK', title: 'OkTrack' }]);
+  await reloadPage();
+  await waitFor(`!!window.__app && window.__app.getState().player.current?.videoId === 'ok-vid'`);
+  await ev(`(() => { window.__playEvents = 0; window.__endedEvents = 0;
+    for (const a of document.querySelectorAll('audio')) {
+      a.addEventListener('play', () => { window.__playEvents++; });
+      a.addEventListener('ended', () => { window.__endedEvents++; });
+    }
+    return true; })()`);
+  await ev(`window.__app.getState().toggle()`);
+  check('F: single-track repeat all restarts after end',
+    await waitFor(`window.__playEvents >= 3 && window.__endedEvents >= 2`, 5000),
+    await ev(`JSON.stringify({ plays: window.__playEvents, ended: window.__endedEvents, state: ${audioState} })`));
 } finally { ws?.close(); proc.kill(); }
 process.exitCode = failures ? 1 : 0;

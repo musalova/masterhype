@@ -159,12 +159,16 @@ describe('v2 — contesto radio (rec:next)', () => {
     expect(parse(selCtx({ kind: 'station', id: 'rock' })).tags).toEqual(['tags-of:rock']);
     expect(parse(selCtx(null)).seedArtist).toBe('');
   });
-  it('un play fuori stazione azzera il contesto (regola dello store)', () => {
-    // stationCtx sopravvive solo se il play arriva da una riga stazione (radio===true)
-    const playCtx = (prev: string | undefined, radio?: boolean) => (radio === true ? prev : undefined);
-    expect(playCtx('station:rock', true)).toBe('station:rock');
-    expect(playCtx('station:rock', undefined)).toBeUndefined();
-    expect(playCtx('station:rock', false)).toBeUndefined();
+  it('un play nella stessa coda conserva il contesto; cambiare lista lo azzera (regola dello store)', () => {
+    // next/playAt/skip passano la stessa reference di player.queue senza radio:
+    // stationCtx sopravvive; solo una lista nuova (o un play singolo) lo azzera.
+    const playCtx = (prev: string | undefined, radio: boolean | undefined, sameQueue: boolean, selectedCtx?: string) =>
+      (radio === true ? (selectedCtx ?? prev) : sameQueue ? prev : undefined);
+    expect(playCtx('station:rock', undefined, true)).toBe('station:rock');
+    expect(playCtx('station:rock', true, true)).toBe('station:rock');
+    expect(playCtx('station:rock', undefined, false)).toBeUndefined();
+    expect(playCtx('station:rock', false, false)).toBeUndefined();
+    expect(playCtx('station:rock', true, false, 'radio:artist:Anyma')).toBe('radio:artist:Anyma');
   });
 });
 

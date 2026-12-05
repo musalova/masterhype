@@ -34,6 +34,11 @@ export const baseTitleOf = (t: string): string => normText(
 export const trackBaseKey = (artist: string, title: string): string =>
   `${normText(artist)}|${baseTitleOf(title)}`;
 
+// Forma leggibile di un tag/genere normalizzato: title-case semplice, ma le
+// sigle musicali restano maiuscole ("r&b" → "R&B", non "R&b").
+export const displayTag = (s: string): string =>
+  (s ?? '').replace(/(^|\s|-)([a-zà-ú])/g, (m) => m.toUpperCase()).replace(/\bR&b\b/g, 'R&B');
+
 // Segnale esplicito → peso sul profilo gusti (taste_profile.weight).
 // Usata da recordEvent (PC) e localTaste (telefono). 'hide' = dislike
 // deliberato: pesa più di uno skip, meno di un unlike esplicito.
@@ -56,8 +61,8 @@ export const LISTEN_COMPLETE_WEIGHT = 1.2;
 export const LISTEN_MIN_S = 30;
 export const listenClass = (playedS: number, durationS?: number): 'complete' | 'partial' | null => {
   const dur = durationS && durationS > 0 ? durationS : undefined;
-  const ratio = dur ? playedS / dur : (playedS >= 240 ? 1 : 0);
-  if (ratio >= 0.85 || playedS >= 240) return 'complete';
+  const ratio = dur ? playedS / dur : 0;
+  if (ratio >= 0.85 || (!dur && playedS >= 240)) return 'complete';
   if (ratio >= 0.25 && playedS >= LISTEN_MIN_S) return 'partial';
   return null;
 };
@@ -159,19 +164,20 @@ export const negCountAt = (c: NegCount, now = Date.now()): number =>
 // lo skip non era un segnale ma il nulla — e "negativeTracks" (skip > play)
 // non poteva MAI scattare, perché ogni skip era inseparabile dal suo play.
 // Regola: uno skip/hide annulla il play dello stesso brano nella finestra
-// [skip−300s, skip]. Il renderer registra lo skip quando il brano viene
-// abbandonato prima della metà — su una canzone di 3-5 minuti vuol dire
-// fino a ~150s dall'avvio, più margini di latenza/coda: 300s copre il caso
-// reale senza falsi accoppiamenti (la ricerca prende comunque il play più
-// RECENTE della stessa traccia, quindi un play completo più vecchio non è
-// mai il candidato). Così il saldo netto è il peso dello skip (−1), come da
+// [skip−max(300s, playedS+30s), skip]. Il renderer registra lo skip quando
+// il brano viene abbandonato prima della metà — su una canzone di 3-5 minuti
+// vuol dire fino a ~150s dall'avvio, più margini di latenza/coda: 300s copre
+// il caso reale senza falsi accoppiamenti; il playedS esteso copre gli skip
+// a metà di brani lunghi (la ricerca prende comunque il play più RECENTE
+// della stessa traccia, quindi un play completo più vecchio non è mai il
+// candidato). Così il saldo netto è il peso dello skip (−1), come da
 // tabella, e il conteggio skip-vs-play riflette la realtà: saltare sempre
 // lo stesso brano lo sopprime.
 export const SKIP_ANNUL_WINDOW_MS = 300_000;
 
 export interface AnnulableEvent {
   type?: string; ts?: number; videoId?: string; trackId?: number | null;
-  artist?: string; title?: string;
+  artist?: string; title?: string; playedS?: number;
 }
 // Chiave di accoppiamento play↔skip: videoId se c'è, poi id libreria, poi
 // artista|titolo normalizzato (stesso brano anche se il videoId cambia).
@@ -205,6 +211,9 @@ export const annulPlaysForSkips = <T extends AnnulableEvent>(events: T[]): T[] =
     }
     if (e.type !== 'skip' && e.type !== 'hide') continue;
     const t = e.ts ?? 0;
+    const windowMs = e.playedS && e.playedS > 0
+      ? Math.max(SKIP_ANNUL_WINDOW_MS, (e.playedS + 30) * 1000)
+      : SKIP_ANNUL_WINDOW_MS;
     // Candidati: le chiavi dello skip, il play libero più recente in finestra
     let best = -1;
     for (const k of keys[i]) {
@@ -212,7 +221,7 @@ export const annulPlaysForSkips = <T extends AnnulableEvent>(events: T[]): T[] =
       if (!l?.length) continue;
       const top = l[l.length - 1];
       const pts = out[top].e.ts ?? 0;
-      if (pts <= t && t - pts <= SKIP_ANNUL_WINDOW_MS && (best < 0 || pts > (out[best].e.ts ?? 0))) best = top;
+      if (pts <= t && t - pts <= windowMs && (best < 0 || pts > (out[best].e.ts ?? 0))) best = top;
     }
     if (best >= 0) {
       out[best].dead = true;
@@ -297,49 +306,230 @@ export const cleanTitle = (title: string, artist?: string): string => {
 };
 
 // ---- Filtro "canali-compilation" condiviso PC↔telefono ----
-// Su YouTube metà dei risultati per query tematiche sono upload di canali
-// playlist ("THE GYM BEATS", "Jazz and Blues Experience", "AI-Music",
-// "LUNA ITALIANA"): megamix da 30min-3h spacciati per brani. In scaletta è un
-// degrado grave ("canzoni belle e coerenti"). Le parole sotto sono scelte per
-// NON colpire artisti veri: fuori 'legend' (John Legend), 'experience'
-// (Jimi Hendrix Experience), 'central' (Central Cee), 'world' (Third World),
-// 'club' (Culture Club), 'sounds' (The Sounds), 'stereo/fm' (Stereo MCs, FM),
-// 'disco' (Panic! at the Disco), 'bossa' (Bossa Nostra), 'vintage' (Vintage
-// Trouble), 'deluxe', 'sleep'/'study' (Sleep), 'project' (Alan Parsons).
-// Parole da canale ovunque nel nome (confini di parola):
-const JUNK_ARTIST_WORD = /\b(playlist|megamix|nonstop|non-stop|lounge|vibes?|chill|relax\w*|relaj\w*|motivation|workout|fitness|gym|training|universe|melodies|media|jukebox|vinyl|sessions|café|cafe|productions?|tv|official|channel|karaoke|instrumental|acoustic|ambient|grooves|classics|classical|hits?|lyrics|essentials|jazz|road trip|brain power|tunes|reggaeton)\b/i;
-// Suffissi tipici attaccati al nome (CoverSideMusic, alexrainbirdMusic,
-// OSOCITYNATION, Latino Mix — "Mix Master Mike" resta salvo: 'mix' in testa):
-const JUNK_ARTIST_TAIL = /(music|musik|musica|beats|beatz|covers|nation|holics|records|fm|tv|mix|productions?|italiana|italiano)$/i;
-// "The Big 80s Guys", "COUNTRY LEGENDS 1990s" — decennio nel nome del canale:
-const JUNK_ARTIST_DECADE = /(^|\s)\d{2,4}s\b/i;
-// Lettere matematiche/emoji da canale fake ("𝘀𝗮𝗱 𝘁𝗵𝗶𝗻𝗴𝘀"):
-const JUNK_ARTIST_FANCY = /[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}]/u;
-// Byline generata, non un artista: "Male singer with guitar", "Duet with
-// guitar", "Group of singers" — metadato mancante travestito da nome.
-const JUNK_ARTIST_GENERIC = /\b(male|female) (singer|vocalist)|\bduet with\b|\bgroup of (singers|musicians)\b|\bwith guitar\b|\bsinger with\b/i;
-export const junkArtist = (artist: string): boolean =>
-  !!artist && (JUNK_ARTIST_WORD.test(artist) || JUNK_ARTIST_TAIL.test(artist)
-    || JUNK_ARTIST_DECADE.test(artist) || JUNK_ARTIST_FANCY.test(artist)
-    || JUNK_ARTIST_GENERIC.test(artist));
+// Su YouTube molti risultati per query tematiche sono upload di canali playlist
+// ("THE GYM BEATS", "Jazz and Blues Experience"): megamix spacciati per brani.
+// Il filtro è però a STRATI, non una blacklist di parole: `jazz`, `chill`,
+// `acoustic`, `gym`, `tv`, `channel`… sono anche nomi di artisti veri (TV Girl,
+// Modern Jazz Quartet, Acoustic Alchemy, Gym Class Heroes). Regole:
+//   · peso positivo nel profilo (artista o brano) => mai junk: se l'utente lo
+//     ama non è spam, qualunque cosa dica la regex;
+//   · artista verificato da catalogo (Deezer/iTunes/MusicBrainz/Last.fm) =>
+//     parole-tema e suffissi ambigui non sono prova di canale; restano fuori
+//     solo i marcatori di contenuto non-musicale (karaoke/lyrics/canale fake);
+//   · suffissi (`Music`, `Mix`, `Nation`…) solo come parola separata finale —
+//     Imagination/OSOCITYNATION/alexrainbirdMusic non collimano — con whitelist
+//     di artisti veri noti (Roxy Music, Little Mix, Chillhop Music…);
+//   · una parola-tema sola non basta: servono due segnali deboli nel nome
+//     ("Slow Acoustic", "Jazz and Blues Experience") oppure un contesto di
+//     compilation (titolo generico + upload lungo). La durata oltre 13 minuti
+//     NON è più una prova autonoma: esistono brani lunghi veri, specialmente
+//     jazz/classica/prog.
+export interface JunkFilterOpts {
+  artistWeight?: number;   // peso dell'artista nel profilo utente (>0 salva)
+  trackWeight?: number;    // affinità del brano nel profilo utente (>0 salva)
+  verifiedArtist?: boolean;// l'artista arriva da catalogo/classificazione esterna
+  channelEvidence?: boolean;// altro segnale già noto di upload da canale/mix
+  artist?: string;         // usato da junkTitle per "Best of <artista>"
+}
 
-// Titolo da compilation/upload, non da canzone: "Best of X", "Vol. 2",
-// "1 Hour", "Playlist", emoji, separatore '|', "Chill Guitar Music".
-// Fuori 'mix' prima di ')' (i remix "(Extended Mix)" sono legittimi),
-// 'the best' (Tina Turner), 'relax' (Frankie Goes to Hollywood), 'sleep'/
-// 'work out'/'love song' singolare (canzoni vere).
-const JUNK_TITLE_RE = /(megamix|nonstop|non-stop|\bplaylist|\bbest of\b|\bgreatest hits\b|\btop \d+|\bvol\.?\s*\d|\bcompilation|\bmedley|\bmashup|\bfull album|\bhits\b|\bclassics\b|\bcollection|\bmost famous\b|\bmasterpieces?\b|\d+\s*(min\b|minutes?\b|hours?\b|h\b)|\||spotify|\bworkout\b|\bgym\b|\bfitness\b|\btraining\b|le più belle|per l'anima|\btribute\b|karaoke|relaxing|relaxation|relaj\w*|\blounge\b|\bchill\b|\blo-?fi\b|\bacoustic guitar\b|slowed|\bsped\b|nightcore|reverb|\b8d\b|bass boosted|oldies|aesthetic|\basmr\b|love songs|\bblues music\b|\bjazz (lounge|music|bar)\b|\bsoul music\b|\bcountry (hits|music)\b|\bparty mix\b|\bdj (set|mix)\b|\bcontinuous mix\b|\bminimix\b|\bin the mix\b|\bmixed by\b|\bsetlist\b|\bpodcast\b|\bepisode\b|\blive set\b|\bretrowave\b|\bsynthwave\b|\bphonk\b|\bmix\b(?!\s*\))|\[.*(mix|playlist|compilation|hour|beats|lo-?fi|chill).*\]|motivational|musica per|canzoni italiane)/i;
-// Suffisso "(…)" da compilation/mixtape: la guardia di JUNK_TITLE_RE esenta
-// "(… Mix)" per salvare i remix legit "(Extended/Club/Radio/VIP/Dub/Original
-// Mix)" — ma "(Rave Techno Mix)", "(DJ Mix)", "(Continuous Mix)", "(Festival
-// Mix)", "(Bootleg)" sono upload da canale, non versioni release. Lista stretta
-// sui descrittori che i suffissi ufficiali non usano ("(Festival Remix)" resta).
-const JUNK_TITLE_PAREN = /[([][^)\]]*\b(rave|continuous|dj ?(set|mix)|in the mix|live (mix|set)|hour mix|minimix|festival (mix|anthem)|bootleg)\b[^)\]]*[)\]]/i;
-// Emoji nel titolo = upload YouTube, non metadato di canzone (regex a parte:
-// la classe \u{…} esige il flag /u).
+const junkPositive = (opts?: JunkFilterOpts): boolean =>
+  (opts?.artistWeight ?? 0) > 0 || (opts?.trackWeight ?? 0) > 0;
+
+// Eccezioni note: il suffisso è parte del nome d'arte, non un marchio di canale.
+const JUNK_ARTIST_ALLOW = new Set([
+  'little mix', 'roxy music', 'chillhop music', 'orchestra italiana', 'alien nation',
+]);
+
+// Tokenizzazione permissiva solo per il filtro: underscore/trattini contano come
+// separatori ("THE_GYM_BEATS", "Hit-Boy"), a differenza della chiave normText.
+const junkTokens = (s: string): string[] => (s ?? '').toLowerCase()
+  .normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .split(/[^a-z0-9]+/).filter(Boolean);
+
+// Marcatori che non descrivono un artista nemmeno se il catalogo li conosce:
+// karaoke/lyrics sono tipi di upload, le byline generate e gli emoji decorativi
+// non sono un nome d'arte, il decennio nel nome è un canale-tema.
+const JUNK_ARTIST_CONTENT = /\b(karaoke|lyrics)\b/i;
+const JUNK_ARTIST_STRUCT = /\bmusic\s+for\b|\bbrain\s+power\b|\b\w+['’]s\s+tunes\b|\bai[-\s]?music\b/i;
+const JUNK_ARTIST_DECADE = /(^|\s)\d{2,4}s\b/i;
+const JUNK_ARTIST_FANCY = /[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}]/u;
+const JUNK_ARTIST_GENERIC = /\b(male|female) (singer|vocalist)|\bduet with\b|\bgroup of (singers|musicians)\b|\bwith guitar\b|\bsinger with\b/i;
+
+// Parole esplicite da canale, ma non così specifiche da ignorare una verifica
+// esterna (esistono progetti/cataloghi con nomi ambigui).
+const JUNK_ARTIST_CHANNEL_WORD = /\b(playlist|megamix|nonstop|non-stop|jukebox)\b/i;
+
+// Suffissi tipici SOLO se parola separata finale: "Roxy Music" e "Little Mix"
+// restano nel mirino della regex ma sono salvati dalla whitelist; "Imagination",
+// "OSOCITYNATION" e "alexrainbirdMusic" non sono affatto un match.
+const JUNK_ARTIST_TAIL = /\s(music|musik|musica|beats|beatz|covers|nation|holics|records|fm|tv|mix|productions?|italiana|italiano)\s*$/i;
+
+// Parole deboli: una sola non prova niente (sono generi, mood o nomi propri),
+// due insieme descrivono tipicamente un canale curato. I suffissi sopra restano
+// un segnale a parte perché storicamente sono il marchio dei canali playlist.
+const JUNK_ARTIST_SOFT = new Set([
+  'vibe', 'vibes', 'chill', 'relax', 'relaxing', 'motivation', 'workout', 'fitness',
+  'gym', 'training', 'universe', 'melody', 'melodies', 'media', 'vinyl', 'session',
+  'sessions', 'cafe', 'tv', 'official', 'channel', 'instrumental', 'acoustic',
+  'ambient', 'grooves', 'classic', 'classics', 'classical', 'hit', 'hits',
+  'essentials', 'jazz', 'blues', 'tunes', 'reggaeton', 'lounge', 'lofi',
+  'chillhop', 'synthwave', 'retrowave', 'phonk', 'sleep', 'study', 'slow',
+  'beat', 'beats', 'soul', 'roots', 'latin', 'latino', 'aloha', 'flashback',
+  'best', 'uploader',
+]);
+// Parole molto più tipiche di un canale upload che di un progetto musicale:
+// da sole valgono due segnali deboli, ma una verifica esterna le salva.
+const JUNK_ARTIST_STRONG = new Set(['production', 'productions']);
+
+const junkArtistSoftSignals = (artist: string): number => {
+  const toks = new Set(junkTokens(artist));
+  let n = 0;
+  for (const t of toks) {
+    if (JUNK_ARTIST_SOFT.has(t)) n += 1;
+    else if (JUNK_ARTIST_STRONG.has(t)) n += 2;
+  }
+  if (/\blo-?fi\b/i.test(artist) && !toks.has('lofi')) n += 1;
+  if (/\broad\s+trip\b/i.test(artist)) n += 1;
+  return n;
+};
+
+export const junkArtist = (artist: string, opts?: JunkFilterOpts): boolean => {
+  if (!artist) return false;
+  if (junkPositive(opts)) return false;
+  const na = normText(artist);
+  if (JUNK_ARTIST_ALLOW.has(na)) return false;
+  if (JUNK_ARTIST_CONTENT.test(artist) || JUNK_ARTIST_STRUCT.test(artist)
+    || JUNK_ARTIST_DECADE.test(artist) || JUNK_ARTIST_FANCY.test(artist)
+    || JUNK_ARTIST_GENERIC.test(artist)) return true;
+  if (opts?.verifiedArtist) return false;
+  if (JUNK_ARTIST_CHANNEL_WORD.test(artist) || JUNK_ARTIST_TAIL.test(artist)) return true;
+  const soft = junkArtistSoftSignals(artist);
+  return soft >= 2 || (soft >= 1 && !!opts?.channelEvidence);
+};
+
+// ---- Titoli ----
+// Marcatori forti: formato compilation/upload, non un titolo di canzone. Sono
+// volutamente più stretti della vecchia regex unica: "Best of You", "Hits
+// Different", "Training Season" e "2 Minutes to Midnight" NON sono compilation.
+const JUNK_TITLE_HARD_RES = [
+  /\bmegamix\b/i,
+  /\bplaylist\b/i,
+  /\btop\s+\d+\b/i,
+  /\bvol\.?\s*\d+\b/i,
+  /\bcompilation\b/i,
+  /\bmedley\b/i,
+  /\bmashup\b/i,
+  /\bfull\s+album\b/i,
+  /\bcollection\b/i,
+  /\bmost\s+famous\b/i,
+  /\bmasterpieces?\b/i,
+  /\bmost\s+viral\b/i,
+  /\|/,
+  /\bspotify\b/i,
+  /\bkaraoke\b/i,
+  /\bdj\s+set\b/i,
+  /\bcontinuous\s+mix\b/i,
+  /\bminimix\b/i,
+  /\bin\s+the\s+mix\b/i,
+  /\bmixed\s+by\b/i,
+  /\bsetlist\b/i,
+  /\bpodcast\b/i,
+  /\bepisode\b/i,
+  /\bep\.?\s*\d+\b/i,
+  /\blive\s+set\b/i,
+  /\ble\s+più\s+belle\b/i,
+  /per\s+l['’]anima/i,
+  /\bmusica\s+per\b/i,
+  /\bcanzoni\s+italiane\b/i,
+  /\bmotivational\b/i,
+  /\basmr\b/i,
+  /\boldies\b/i,
+];
+
+// "Best of" è compilation solo se il complemento è un anno/decennio/genere o
+// l'artista stesso. "Best of You" (Foo Fighters) resta una canzone.
+const bestOfCompilation = (title: string, artist?: string): boolean => {
+  const m = /\bbest\s+of\s+(.+)$/i.exec(title);
+  if (!m) return false;
+  const rest = normText(m[1]);
+  if (!rest) return false;
+  if (/^(?:the\s+)?(?:\d{4}s?|\d{2}s)\b/.test(rest)) return true; // 1984/90s/the 80s
+  if (/^(?:all\s+time|rock|pop|jazz|blues|soul|funk|disco|dance|house|techno|metal|punk|country|folk|reggae|reggaeton|latin|italian|classical|bossa|lofi|chill|synthwave|retrowave|phonk)\b/.test(rest)) return true;
+  const a = normText(artist ?? '');
+  return !!a && (rest === a || rest.startsWith(`${a} `));
+};
+
+// "Hits" è compilation solo da titolo/quantità/genere: "Greatest Hits",
+// "Motown Hits of All Time", "Pop Hits 2026". "Hits Different" no.
+const hitsCompilation = (title: string): boolean =>
+  /\bgreatest\s+hits\b/i.test(title)
+  || /\bhits\s+(?:of\b|vol\.?\s*\d+\b|\d{4}\b|\d{2}s\b)/i.test(title)
+  || /\bhits\s*$/i.test(title.trim())
+  || /\b(?:pop|rock|country|dance|party|latin|italian|summer|workout|gym|love|motown|soul|reggaeton|70s|80s|90s)\s+hits\b/i.test(title);
+
+// Durata scritta come durata ("3 Hours of...", "90 Minuti di..."), non un
+// numero qualunque vicino a minutes/hours: "2 Minutes to Midnight" è salvo.
+const durationCompilation = (title: string): boolean =>
+  /\b\d+\s*(?:hours?|hrs?|h)\s+of\b/i.test(title)
+  || /\b\d+\s*(?:minutes?|mins?)\s+of\b/i.test(title)
+  || /\b\d+\s*(?:ore|minuti)\s+(?:di|della)\b/i.test(title);
+
+// Formule generiche da upload tematico. Qui sì che il nome del tema è rumore:
+// non "chill"/"jazz" ovunque, ma "<tema> music/songs/beats/mix" e simili.
+const JUNK_TITLE_THEME_OBJECT = /\b(?:chill|lo-?fi|jazz|classical|acoustic|ambient|instrumental|blues|soul|country|reggaeton|phonk|retrowave|synthwave|bossa\s+nova|workout|gym|fitness|training|relaxing|lounge|sleep|study)\b[^\n]{0,45}\b(?:music|songs|beats|playlist|mixtape|mix|classics)\b/i;
+const JUNK_TITLE_OBJECT_THEME = /\b(?:music|songs|beats)\s+(?:for|to|per)\s+(?:study|sleep|workout|gym|training|relax|relaxing|chill)\b/i;
+const JUNK_TITLE_ACOUSTIC = /\b(?:relax|relaxing|peaceful|serenity|morning)\b[^\n]{0,45}\bacoustic\s+guitar\b|\bacoustic\s+guitar\s+(?:music|songs|mix|playlist)\b/i;
+const JUNK_TITLE_LOVE_SONGS = /\b(?:best|greatest|romantic|beautiful|top)\s+love\s+songs\b|\blove\s+songs\s+(?:collection|playlist|mix|vol\.?\s*\d+\b|\d{4}\b)/i;
+const JUNK_TITLE_TRIBUTE = /\btribute\s+to\b|\b(?:band|artist)\s+tribute\b/i;
+const JUNK_TITLE_MIXFORM = /^mix\s+|\b(?:reggaeton|retrowave|synthwave|phonk|techno|house|dance|party|workout|gym|latin|pop|rock|country|lo-?fi|chill|jazz)\s+mix\b|\b(?:songs|music|tracks)\s+mix\b/i;
+const JUNK_TITLE_NONSTOP = /\bnon-?stop\b[^\n]{0,35}\b(?:mix|music|songs|hits)\b|\b(?:mix|music|songs|hits)\b[^\n]{0,35}\bnon-?stop\b/i;
+// Versioni da re-upload quando sono packaging ("- slowed & reverb", "(sped up)"),
+// non quando la parola è il titolo ("Reverb").
+const JUNK_TITLE_VERSION = /[([][^)\]]*\b(?:slowed|sped(?:\s+up)?|nightcore|reverb|bass\s+boosted|8d)\b[^)\]]*[)\]]|[-–—|]\s*(?:slowed|sped(?:\s+up)?|nightcore|reverb|bass\s+boosted|8d)\b[^\n]*$/i;
+// Suffissi "(…)" da compilation/mixtape: "(Extended/Club/Radio/VIP/Dub/Original
+// Mix)" restano release legittime, questi no.
+const JUNK_TITLE_PAREN = /[([][^)\]]*\b(?:rave|continuous|dj\s*(?:set|mix)|in\s+the\s+mix|live\s+(?:mix|set)|hour\s+mix|minimix|festival\s+(?:mix|anthem)|bootleg)\b[^)\]]*[)\]]/i;
 const JUNK_TITLE_FANCY = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
-// Oltre ~13 min non è quasi mai una canzone: i megamix vanno 30min-3h.
-const JUNK_MAX_S = 800;
-export const junkTitle = (title: string): boolean => !!title && (JUNK_TITLE_RE.test(title) || JUNK_TITLE_PAREN.test(title) || JUNK_TITLE_FANCY.test(title));
-export const junkTrack = (artist: string, title: string, durationS?: number): boolean =>
-  junkArtist(artist) || junkTitle(title) || (durationS != null && durationS > JUNK_MAX_S);
+
+const junkTitleSoft = (title: string): boolean =>
+  JUNK_TITLE_THEME_OBJECT.test(title) || JUNK_TITLE_OBJECT_THEME.test(title)
+  || JUNK_TITLE_ACOUSTIC.test(title) || JUNK_TITLE_LOVE_SONGS.test(title)
+  || JUNK_TITLE_TRIBUTE.test(title) || JUNK_TITLE_MIXFORM.test(title)
+  || JUNK_TITLE_NONSTOP.test(title) || JUNK_TITLE_VERSION.test(title)
+  || JUNK_TITLE_PAREN.test(title);
+
+export const junkTitle = (title: string, opts?: JunkFilterOpts): boolean => {
+  if (!title || junkPositive(opts)) return false;
+  if (JUNK_TITLE_HARD_RES.some((re) => re.test(title))
+    || bestOfCompilation(title, opts?.artist)
+    || hitsCompilation(title)
+    || durationCompilation(title)
+    || JUNK_TITLE_FANCY.test(title)) return true;
+  // La verifica esterna salva le formule deboli ("Jazz Music" può essere un
+  // brano vero in catalogo), non i marcatori forti di compilation/upload.
+  if (opts?.verifiedArtist) return false;
+  return junkTitleSoft(title);
+};
+
+// Segnale debole di titolo generico: da solo non basta, ma insieme a durata
+// lunga + parola-tema nel nome artista chiude il cerchio del canale upload.
+const titleCompilationCue = (title: string): boolean => {
+  // I remix ufficiali "(Extended/Club/Radio/VIP/Dub/Original Mix)" non sono
+  // evidenza di compilation.
+  const t = title.replace(/[([][^)\]]*\b(?:extended|club|radio|vip|dub|original)\s+mix\b[^)\]]*[)\]]/gi, ' ');
+  return durationCompilation(t)
+    || /\b(?:music|songs|beats|mixtape|mix|playlist|compilation|classics|hits|megamix|medley|mashup|non-?stop)\b/i.test(t)
+    || /\bvol\.?\s*\d+\b/i.test(t);
+};
+
+// Oltre ~13 min aumenta il sospetto SOLO se il titolo è già generico: non è
+// più un veto autonomo (jazz/classica/prog hanno brani lunghi veri).
+const JUNK_LONG_S = 800;
+export const junkTrack = (artist: string, title: string, durationS?: number, opts?: JunkFilterOpts): boolean => {
+  const o = { ...opts, artist };
+  if (junkPositive(o)) return false;
+  if (junkTitle(title, o)) return true;
+  const evidence = !!o.channelEvidence
+    || (durationS != null && durationS > JUNK_LONG_S && titleCompilationCue(title));
+  return junkArtist(artist, { ...o, channelEvidence: evidence });
+};

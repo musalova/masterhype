@@ -10,6 +10,7 @@ import { SectionTitle, Empty, LoadingState } from '../components/common';
 import type { Playlist, TrackRef, LibraryTrack } from '../../../shared/types';
 import { cachedAuto, cacheAuto, offlineAutoplaylist, cleanTags } from '../offlineRec';
 import { pushBack } from '../backStack';
+import { displayTag } from '../../../shared/taste';
 
 const KIND_LABEL: Record<Playlist['kind'], string> = {
   'lista': 'Playlist',
@@ -26,7 +27,7 @@ const AUTO_LISTS = [
 ] as const;
 
 // "vasco rossi" (chiave normalizzata del profilo) → "Vasco Rossi" per i titoli
-const titleCase = (s: string) => s.replace(/(^|\s|-)([a-zà-ú])/g, (m) => m.toUpperCase());
+const titleCase = displayTag;
 
 // "Brani che ti piacciono": raccolta first-class stile Spotify, in cima a tutto
 const LIKED = { id: 'liked', name: 'Brani che ti piacciono', desc: 'Tutti i tuoi like — scaricati e solo streaming', grad: 'from-violet-600 to-indigo-500', icon: Heart };
@@ -194,7 +195,7 @@ export default function Playlists() {
     { ...LIKED },
     ...AUTO_LISTS.map((a) => ({ ...a })),
     // "Mix <genere>": i Daily Mix di Spotify — dai tag/generi del profilo
-    ...topTags.map((g) => ({ id: `genre:${g}`, name: `Mix ${titleCase(g)}`, desc: 'I brani del genere che ami', grad: 'from-indigo-500 to-purple-500', icon: AudioLines })),
+    ...topTags.map((g, i) => ({ id: `genre:${g}`, name: `Mix ${titleCase(g)}`, desc: 'I brani del genere che ami', grad: ['from-indigo-500 to-purple-500', 'from-rose-500 to-orange-400', 'from-emerald-500 to-teal-400', 'from-sky-500 to-blue-600'][i % 4], icon: AudioLines })),
     ...topArtists.map((a) => ({ id: `artist:${a}`, name: `Mix ${titleCase(a)}`, desc: `I suoi brani + artisti simili`, grad: 'from-teal-500 to-cyan-400', icon: Sparkles })),
   ];
 
@@ -327,7 +328,7 @@ export default function Playlists() {
                         className="text-xs px-3 py-1.5 rounded-lg bg-panel2 hover:bg-line text-dim hover:text-txt flex items-center gap-1">
                         <Pencil size={12} /> Rinomina</button>
                     )}
-                    <button onClick={async () => { try { const p = await api().playlists.export(cur.id); if (p) toast(isRemote() ? `M3U salvato in ${p}` : 'M3U esportato', 'ok'); else toast('Nessuna traccia da esportare', 'info'); } catch (e) { toast(`Esportazione fallita: ${e instanceof Error ? e.message : e}`, 'err'); } }}
+                    <button onClick={async () => { try { const p = await api().playlists.export(cur.id); if (p) toast(isRemote() ? `M3U scaricato sul dispositivo (${p})` : 'M3U esportato', 'ok'); else toast('Nessuna traccia da esportare', 'info'); } catch (e) { toast(`Esportazione fallita: ${e instanceof Error ? e.message : e}`, 'err'); } }}
                       className="text-xs px-3 py-1.5 rounded-lg bg-panel2 hover:bg-line text-dim hover:text-txt flex items-center gap-1">
                       <FileDown size={12} /> Esporta M3U</button>
                     {!isStandalone() && (

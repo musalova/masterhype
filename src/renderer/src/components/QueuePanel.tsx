@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, GripVertical, ListX, ListPlus } from 'lucide-react';
+import { X, GripVertical, ListX, ListPlus, Shuffle, Repeat, Repeat1, Radio, Waves } from 'lucide-react';
 import { motion, Reorder, useDragControls } from 'framer-motion';
 import { useApp } from '../store';
 import { CoverImg } from './CoverImg';
@@ -9,7 +9,7 @@ import type { TrackRef } from '../../../shared/types';
 // rimuovere, grip per il riordino drag&drop; in testa "salva come playlist" e
 // "svuota" (stile Spotify: resta solo il brano in riproduzione).
 export default function QueuePanel({ onClose }: { onClose: () => void }) {
-  const { player, playAt, removeFromQueue, moveQueue, clearQueue, saveQueueAsPlaylist } = useApp();
+  const { player, playAt, removeFromQueue, moveQueue, clearQueue, saveQueueAsPlaylist, toggleShuffle, cycleRepeat, toggleRadio, toggleCrossfade } = useApp();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
   // Il brano trascinato per IDENTITÀ, non per indice: dopo il primo moveQueue
@@ -21,7 +21,8 @@ export default function QueuePanel({ onClose }: { onClose: () => void }) {
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
       transition={{ duration: 0.18 }}
-      className="absolute bottom-24 right-4 w-80 max-h-96 bg-panel border border-line rounded-xl shadow-2xl shadow-black/60 flex flex-col z-50 overflow-hidden">
+      className="absolute bottom-24 right-4 w-80 max-h-96 bg-panel border border-line rounded-xl shadow-2xl shadow-black/60 flex flex-col z-50 overflow-hidden
+        max-md:fixed max-md:left-3 max-md:right-3 max-md:w-auto max-md:max-h-[70vh]">
       <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <span className="text-sm font-semibold">In coda · {player.queue.length}</span>
         <div className="flex items-center gap-1.5">
@@ -35,6 +36,20 @@ export default function QueuePanel({ onClose }: { onClose: () => void }) {
           )}
           <button onClick={onClose} aria-label="Chiudi la coda" title="Chiudi" className="text-dim hover:text-txt"><X size={15} /></button>
         </div>
+      </div>
+      {/* Controlli di riproduzione anche da mobile: nella mini-bar non c'è
+          spazio per tutto, ma restano a due tocchi insieme alla coda. */}
+      <div className="flex items-center justify-around px-3 py-2 border-b border-line bg-panel2/30">
+        <button onClick={toggleShuffle} aria-label="Riproduzione casuale" title="Riproduzione casuale"
+          className={`p-1.5 ${player.shuffle ? 'text-accent' : 'text-dim hover:text-txt'}`}><Shuffle size={16} /></button>
+        <button onClick={cycleRepeat} aria-label="Ripetizione" title={player.repeat === 'one' ? 'Ripeti brano' : player.repeat === 'all' ? 'Ripeti tutto' : 'Ripetizione off'}
+          className={`p-1.5 ${player.repeat !== 'off' ? 'text-accent' : 'text-dim hover:text-txt'}`}>
+          {player.repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+        </button>
+        <button onClick={toggleRadio} aria-label="Radio infinita" title={player.radio ? 'Radio attiva' : 'Attiva la radio infinita'}
+          className={`p-1.5 ${player.radio ? 'text-accent' : 'text-dim hover:text-txt'}`}><Radio size={16} /></button>
+        <button onClick={toggleCrossfade} aria-label="Dissolvenza" title={player.crossfade ? 'Dissolvenza attiva' : 'Attiva la dissolvenza'}
+          className={`p-1.5 ${player.crossfade ? 'text-accent' : 'text-dim hover:text-txt'}`}><Waves size={16} /></button>
       </div>
       {saving && (
         <div className="px-3 py-2 border-b border-line flex items-center gap-2">

@@ -109,6 +109,19 @@ describe('stationContinue: i tag artista si chiedono col nome vero', () => {
     expect(tagQueries).not.toContain('acdc');
     expect(tagQueries).not.toContain('pnk');
   });
+
+  it('interroga anche gli artisti oltre il quindicesimo: niente bias posizionale', async () => {
+    upNext.mockResolvedValue(Array.from({ length: 18 }, (_, i) => ({
+      videoId: `v${i}`, title: `Song ${i}`, artist: `Artist ${i + 1}`, source: 'ytmusic' as const,
+    })));
+    agTags.mockResolvedValue(['rock']);
+
+    await stationContinue(1, 'vSeed', 'Seed Artist', 'radio:genre:rock');
+
+    const tagQueries = agTags.mock.calls.map((c) => c[0]);
+    expect(tagQueries).toContain('Artist 16');
+    expect(tagQueries).toContain('Artist 18');
+  });
 });
 
 describe('pickDeezerArtist: niente più data[0] cieco', () => {

@@ -11,6 +11,9 @@ db.exec(`
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER, artist TEXT, genre TEXT, type TEXT NOT NULL,
     ts INTEGER NOT NULL, user_id INTEGER NOT NULL DEFAULT 1, title TEXT, video_id TEXT, thumbnail TEXT,
     hour INTEGER, dow INTEGER, played_s INTEGER, duration_s INTEGER, eid TEXT);
+  CREATE TABLE tracks (id INTEGER PRIMARY KEY, video_id TEXT, title TEXT, artist TEXT, album TEXT, genre TEXT, year INTEGER,
+    duration_s INTEGER, file_path TEXT, cover_path TEXT, added_at INTEGER, play_count INTEGER DEFAULT 0, deleted_at INTEGER);
+  CREATE TABLE track_likes (track_id INTEGER, user_id INTEGER, ts INTEGER, PRIMARY KEY (track_id,user_id));
 `);
 vi.mock('../src/main/db', () => ({ getDb: () => db }));
 vi.mock('../src/main/settings', () => ({ getSettings: () => ({ country: 'IT' }) }));
@@ -72,6 +75,15 @@ describe('rankSearchResults — il profilo ordina la ricerca', () => {
       t('x2', 'Pink Floyd', 'Comfortably Numb'),
     ]);
     expect(out[0].videoId).toBe('x2');
+  });
+
+  it('un risultato già posseduto in libreria sale sopra le alternative', () => {
+    db.prepare("INSERT INTO tracks (id,video_id,title,artist,file_path,added_at) VALUES (9,'ownedvid','Song Owned','Owned Act','x.mp3',1)").run();
+    const out = recommend.rankSearchResults(1, 'song owned', [
+      t('z1', 'Unknown Act', 'Song Owned'),
+      t('othercopy', 'Owned Act', 'Song Owned (Remastered)'),
+    ]);
+    expect(out[0].videoId).toBe('othercopy');
   });
 
   it('lista corta e vuota: niente eccezioni, identità preservata', () => {

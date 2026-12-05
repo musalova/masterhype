@@ -10,6 +10,7 @@ import Trends from './Trends';
 import { SectionTitle, Empty, LoadingState } from '../components/common';
 import { useApp } from '../store';
 import { myUserId } from '../remote';
+import { localLibraryMatches, mergeLibraryFirst } from '../searchLocal';
 import { STATIONS } from '../../../shared/types';
 import type { SearchResult, TrackRef, ArtistPage, TopResult, ArtistRef, AlbumRef, PlaylistRef } from '../../../shared/types';
 
@@ -90,10 +91,10 @@ function HScroll({ children }: { children: React.ReactNode }) {
 }
 
 // Elenco brani
-function TrackList({ tracks }: { tracks: TrackRef[] }) {
+function TrackList({ tracks, libraryBadge = false }: { tracks: TrackRef[]; libraryBadge?: boolean }) {
   return (
     <div className="bg-panel border border-line rounded-xl divide-y divide-line/50">
-      {tracks.map((t, i) => <TrackRow key={t.videoId + i} t={t} index={i} queue={tracks} />)}
+      {tracks.map((t, i) => <TrackRow key={t.videoId + i} t={t} index={i} queue={tracks} libraryBadge={libraryBadge} />)}
       {tracks.length === 0 && <Empty icon={<SearchIcon size={28} />} title="Nessuna traccia" />}
     </div>
   );
@@ -294,6 +295,10 @@ export default function Search() {
   };
 
   const knownArtist = (name: string) => topArtists.has(norm(name));
+  // Ricerca globale stile Spotify: i brani già posseduti vengono prima dei
+  // risultati YouTube, deduplicati per videoId/titolo-base anche se restano streamabili.
+  const libraryHits = res ? localLibraryMatches(library, lastQ.current) : [];
+  const songRows = res ? mergeLibraryFirst(libraryHits, res.songs) : [];
 
   return (
     <div className="p-4 md:p-8 overflow-y-auto h-full">
@@ -601,17 +606,18 @@ export default function Search() {
             </section>
           )}
 
-          {((tab === 'all' && (res.songs.length > 0 || !(res.albums.length || res.artists.length || res.playlists.length))) || tab === 'songs') && (
+          {((tab === 'all' && (songRows.length > 0 || !(res.albums.length || res.artists.length || res.playlists.length))) || tab === 'songs') && (
             <section>
-              <SectionTitle title="Brani" sub="Versioni audio ufficiali — senza intro/effetti dei video" />
-              {res.songs.length === 0
+              <SectionTitle title="Brani"
+                sub={libraryHits.length ? 'Prima la tua libreria, poi le versioni audio ufficiali di YouTube Music' : 'Versioni audio ufficiali — senza intro/effetti dei video'} />
+              {songRows.length === 0
                 ? res.degraded
                   // La risposta conteneva brani ma il parser non li ha letti
                   // (layout YouTube cambiato): onesto, non "nessun risultato".
                   ? <Empty icon={<SearchIcon size={32} />} title="Ricerca in difficoltà"
                       sub="YouTube ha cambiato formato: aggiorna l'app o riprova più tardi." />
                   : <Empty icon={<SearchIcon size={32} />} title="Nessun risultato" sub="Prova con un'altra ricerca." />
-                : <TrackList tracks={res.songs} />}
+                : <TrackList tracks={songRows} libraryBadge />}
             </section>
           )}
         </div>

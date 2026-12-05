@@ -18,7 +18,7 @@ import { applyPendingLibOps } from './localData';
 import { phoneReconcile, phoneIndex, phoneIndexPut, phoneIndexDel, phonePut, phoneDel, phoneInvalidate, phoneVidId, phoneMigrateId, phoneEvictOldest, phoneFreeMB } from './phoneLocal';
 import { trackKey } from '../../shared/taste';
 import { nextShuffleIndex, shuffleKey } from './shuffle';
-import { playNextAt, movedQueue, clearedQueue } from './queueOps';
+import { playNextAt, movedQueue, clearedQueue, stationCtxForPlay, appendRadioFresh } from './queueOps';
 
 // Chiavi legacy → mh-pref-*: oggi per-dispositivo (solo mh-pref-cdqueue
 // resta condivisa col PC — whitelist in persist.ts). ECCEZIONE 'mh-volume':
@@ -208,6 +208,15 @@ const newQueueContext = () => { shufflePlayed.clear(); };
 let playbackPos = 0;
 export const notePlaybackPos = (s: number): void => { playbackPos = s; };
 
+// Ripartenza dello STESSO brano senza passare da play(): repeat 'all' su una
+// coda di un solo elemento riporta pickNextIndex su queueIndex, ma il videoId
+// non cambia e gli effect di PlayerBar non si ri-innescano. L'evento è il
+// contratto col player: seek 0 + play sull'elemento già caricato.
+const restartCurrentTrack = (): void => {
+  playbackPos = 0;
+  window.dispatchEvent(new CustomEvent('mh-media-restart'));
+};
+
 // Indice del brano successivo, UNICO per skip/fine brano (store.next) e
 // crossfade (PlayerBar): rispetta shuffle (sacchetto), repeat e fine coda.
 // null = coda finita → il chiamante decide radio o stop.
@@ -340,7 +349,8 @@ export const useApp = create<AppState>((set, get) => ({
   play: (t, queue, index, radio) => {
     // Una lista diversa dalla coda attuale = nuovo contesto: lo shuffle
     // riparte da un giro pulito (playAt/next passano la coda corrente).
-    if (queue !== get().player.queue) newQueueContext();
+    const sameQueue = queue === get().player.queue;
+    if (!sameQueue) newQueueContext();
     let q = (queue ?? [t]) as PlayerState['queue'];
     let found = q.findIndex((x) => x.videoId === t.videoId);
     if (found < 0 && index == null) { q = [t as TrackRef & { local?: boolean }]; found = 0; }
@@ -349,8 +359,10 @@ export const useApp = create<AppState>((set, get) => ({
     // radio===true (riga di una stazione): il contesto è la stazione APERTA
     // (stationSel), non quello della riproduzione precedente — prima il play di
     // una singola riga ereditava il ctx di un'altra stazione o nessuno, e la
-    // continuazione radio a fine coda derivava fuori tema.
-    set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current, playing: true, radio: radio ?? s.player.radio, stationCtx: radio === true ? (selCtx(s.stationSel) ?? s.player.stationCtx) : undefined } }));
+    // continuazione radio a fine coda derivava fuori tema. next/playAt/skip
+    // passano invece la STESSA reference di coda senza flag radio: il contesto
+    // resta, o la radio infinita perderebbe il tema dopo il primo brano.
+    set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current, playing: true, radio: radio ?? s.player.radio, stationCtx: stationCtxForPlay({ prev: s.player.stationCtx, radio, sameQueue, selectedCtx: selCtx(s.stationSel) }) } }));
     // Apprendimento ricerca: se il brano viene dai risultati dell'ultima query,
     // ricorda la scelta → alla prossima ricerca uguale arriva in cima.
     // Offline: la scelta va in coda come gli altri segnali — non si perde.
@@ -459,9 +471,19 @@ export const useApp = create<AppState>((set, get) => ({
   next: () => {
     const p = get().player;
     const ni = pickNextIndex(p);
-    if (ni != null) get().play(p.queue[ni], p.queue, ni);
-    else if (p.radio) void get().radioNext(); // coda (o giro shuffle) finita: la radio continua
-    else set((s) => ({ player: { ...s.player, playing: false } }));
+    if (ni == null) {
+      if (p.radio) void get().radioNext(); // coda (o giro shuffle) finita: la radio continua
+      else set((s) => ({ player: { ...s.player, playing: false } }));
+      return;
+    }
+    // repeat 'all' + coda di un brano: il successivo È il corrente. Un
+    // play() normale lascerebbe videoId invariato (effect mai ri-innescato,
+    // stream fermo in fondo): si riavvolge e si riavvia l'elemento attivo.
+    // Vale anche per lo skip manuale da pausa: next resta un comando play.
+    if (ni === p.queueIndex && p.queue[ni]?.videoId === p.current?.videoId) {
+      if (!p.playing) set((s) => ({ player: { ...s.player, playing: true } }));
+      restartCurrentTrack();
+    } else get().play(p.queue[ni], p.queue, ni);
   },
   // Convenzione player: dopo 3s "indietro" ricomincia il brano, prima torna
   // al precedente. Vale per OGNI sorgente del comando (bottone, tasti media,
@@ -539,14 +561,13 @@ export const useApp = create<AppState>((set, get) => ({
           : 'Fine della radio — niente altri brani simili da proporre', 'info');
         return;
       }
-      // Trim: la radio crescerebbe all'infinito — tieni solo 25 brani di
-      // cronologia dietro l'indice (prev() resta utile), memoria limitata.
-      let q = [...p2.queue, ...fresh];
-      let i = p2.queueIndex + 1;
-      const drop = Math.max(0, i - 25);
-      if (drop > 0) { q = q.slice(drop); i -= drop; }
-      const nextT = q[i];
-      set((s) => ({ player: { ...s.player, queue: q, queueIndex: i, current: nextT, playing: true } }));
+      // Il prossimo è il PRIMO fresco (lunghezza pre-concat): in shuffle il
+      // corrente può essere a metà coda e queueIndex+1 è un brano già suonato.
+      // Il trim dentro appendRadioFresh lascia 25 brani di cronologia dietro
+      // l'indice (prev() resta utile), memoria limitata.
+      const r = appendRadioFresh(p2.queue, p2.queueIndex, fresh);
+      const nextT = r.queue[r.queueIndex];
+      set((s) => ({ player: { ...s.player, queue: r.queue, queueIndex: r.queueIndex, current: nextT, playing: true } }));
       // buffering resta true: lo spegne PlayerBar quando il nuovo stream è pronto
     } catch {
       set((s) => ({ player: { ...s.player, playing: false }, buffering: false }));
