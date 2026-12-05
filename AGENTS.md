@@ -22,6 +22,24 @@
   → `vitest run` → `electron-vite build`; job parallelo `android-compile`
   (JDK 21 temurin + `gradlew :app:compileReleaseJavaWithJavac`).
 
+## Statistiche d'ascolto (0.5.28+)
+
+- `library.listenStatsWindow(u, days, shift)` = aggregazione interna su finestra
+  [end−days, end); `listenStats` (retrocompat) e `listenStatsCompared` (+
+  prevMinutes/prevPlays della finestra precedente equivalente, handler
+  `lib:listen-stats`) la wrappano. Regole da NON regredire: contano SOLO
+  complete(1)/partial(0.5) — i 'play' sono avvii, non ascolti; i minuti sono i
+  `played_s` reali; i brani si aggregano per `trackBaseKey` (Live/Remaster si
+  sommano); genere da events.genre con fallback tracks.genre via track_id;
+  scoping user_id sempre. days=0 = da sempre (nessun confronto precedente).
+  Renderer: StatsView (overlay dalla riga statistiche della Home) — telefono
+  offline: cache per finestra `mh-listenstats-cache:u<id>:<days>`, stato vuoto
+  onesto se mai vista online (gli eventi vivono sul PC). Test:
+  tests/listen-stats.test.ts.
+- `directWarmup()` (direct.ts): al boot in standalone precarica il chunk
+  youtubei.js — solo il codice, la sessione Innertube resta pigra (costa
+  richieste vere). Non chiamarla in remoto pairato: 4G è prezioso.
+
 ## Comandi
 
 - `npm run dev` — avvia in sviluppo (rimuove `ELECTRON_RUN_AS_NODE` via `scripts/run.mjs`)
