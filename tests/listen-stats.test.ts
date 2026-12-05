@@ -30,6 +30,7 @@ beforeAll(() => {
   ins.run(null, 'Artista Due', 'pop', 'skip', now - 4 * DAY, 1, 'Canzone C', 'vidC', null, 9, 30);
   ins.run(null, 'Artista Due', 'pop', 'like', now - 5 * DAY, 1, 'Canzone B', 'vidB', null, 9, null);
   ins.run(null, 'Artista Uno', null, 'play', now - 2 * DAY, 1, 'Canzone A', 'vidA', null, 20, null); // avvio: non conta
+  ins.run(null, 'Artista Prima', null, 'complete', now - 45 * DAY, 1, 'Canzone P', 'vidP', null, 12, 600);
   // Fuori periodo (60gg fa): non deve comparire nella finestra 30gg
   ins.run(null, 'Artista Vecchio', null, 'complete', now - 60 * DAY, 1, 'Canzone V', 'vidV', null, 12, 300);
   // Altro utente: mai contato
@@ -84,5 +85,22 @@ describe('listenStats — aggregazione per finestra', () => {
     const all = listenStats(1, 0);
     expect(all.topArtists.map((a) => a.artist)).toContain('Artista Vecchio');
     expect(all.sinceTs).toBeLessThanOrEqual(now - 60 * DAY + 1000);
+  });
+
+  it('confronto col periodo precedente', async () => {
+    const { listenStatsCompared } = await import('../src/main/services/library');
+    const s = listenStatsCompared(1, 30);
+    // finestra precedente (30-60gg fa): solo "Artista Vecchio" a 60gg×esatto no —
+    // è a esattamente 60gg: dentro la finestra prev (30..60gg) per 1ms di margine.
+    expect(s.prevMinutes).toBeDefined();
+    expect(s.prevPlays).toBe(1); // Canzone P a 45gg
+    expect(s.prevMinutes).toBe(10); // 600s
+    // da sempre: niente confronto
+    const all = listenStatsCompared(1, 0);
+    expect(all.prevMinutes).toBeUndefined();
+    // la finestra corrente resta identica a listenStats
+    const { listenStats } = await import('../src/main/services/library');
+    expect(s.plays).toBe(listenStats(1, 30).plays);
+    expect(s.minutes).toBe(listenStats(1, 30).minutes);
   });
 });

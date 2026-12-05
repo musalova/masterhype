@@ -250,6 +250,8 @@ export interface ListenStats {
   topGenres: { genre: string; count: number }[];
   hourHist: number[];        // 24 slot: minuti ascoltati per ora del giorno
   sinceTs: number | null;    // primo evento mai registrato ("con te da…")
+  prevMinutes?: number;      // minuti nella finestra precedente equivalente
+  prevPlays?: number;        // riproduzioni nella finestra precedente
 }
 
 // ---- Stazioni: raccolte tipo radio per mood/genere/decennio/novità ----

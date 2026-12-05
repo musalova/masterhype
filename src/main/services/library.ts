@@ -621,16 +621,17 @@ export function stats(u: number): AppStats {
 // 0.5; i 'play' sono solo l'avvio e non contano. I minuti sono i played_s
 // realmente registrati, non la durata nominale dei brani. Il genere arriva
 // dal file in libreria quando l'evento non lo porta (spesso è null).
-export function listenStats(u: number, days: number): ListenStats {
+function listenStatsWindow(u: number, days: number, shiftDays = 0): ListenStats {
   const db = getDb();
-  const since = days > 0 ? Date.now() - days * 86_400_000 : 0;
+  const end = shiftDays > 0 ? Date.now() - shiftDays * 86_400_000 : Date.now();
+  const since = days > 0 ? end - days * 86_400_000 : 0;
   const genreOf = new Map<number, string>();
   for (const r of db.prepare('SELECT id, genre FROM tracks WHERE genre IS NOT NULL').all() as { id: number; genre: string }[]) {
     if (r.genre) genreOf.set(r.id, r.genre);
   }
   const rows = db.prepare(
     `SELECT type, artist, title, video_id, thumbnail, played_s, hour, genre, track_id FROM events
-     WHERE user_id=? AND ts>=? AND type IN ('complete','partial','skip','like')`).all(u, since) as
+     WHERE user_id=? AND ts>=? AND ts<? AND type IN ('complete','partial','skip','like')`).all(u, since, end + 1) as
     { type: string; artist: string | null; title: string | null; video_id: string | null; thumbnail: string | null; played_s: number | null; hour: number | null; genre: string | null; track_id: number | null }[];
 
   const out: ListenStats = {
@@ -676,3 +677,19 @@ export function listenStats(u: number, days: number): ListenStats {
   out.hourHist = out.hourHist.map((m) => Math.round(m));
   return out;
 }
+
+
+// Statistiche della finestra richiesta + stessa finestra nel periodo
+// precedente (prevMinutes/prevPlays): il "più o meno di prima?" delle
+// statistiche. days=0 (da sempre) non ha un precedente confrontabile.
+export function listenStatsCompared(u: number, days: number): ListenStats {
+  const cur = listenStatsWindow(u, days);
+  if (days > 0) {
+    const prev = listenStatsWindow(u, days, days);
+    cur.prevMinutes = prev.minutes;
+    cur.prevPlays = prev.plays;
+  }
+  return cur;
+}
+
+export const listenStats = (u: number, days: number): ListenStats => listenStatsWindow(u, days);

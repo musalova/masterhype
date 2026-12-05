@@ -87,20 +87,33 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
               sub="Ascolta qualcosa e torna qui: trovi artisti, brani e orari dei tuoi ascolti." />
           ) : (
             <div className="space-y-8">
-              {/* Totali */}
+              {/* Totali — con confronto rispetto al periodo precedente */}
+
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {[
-                  { icon: Clock, label: 'minuti ascoltati', value: fmtMin(stats.minutes) },
-                  { icon: Music2, label: 'brani riprodotti', value: stats.plays },
-                  { icon: SkipForward, label: 'saltati', value: stats.skips },
-                  { icon: Heart, label: 'preferiti nuovi', value: stats.likes },
-                ].map(({ icon: Icon, label, value }) => (
-                  <div key={label} className="bg-panel border border-line rounded-xl p-4">
-                    <Icon size={16} className="text-accent mb-2" />
-                    <div className="text-xl font-black tabular-nums">{value}</div>
-                    <div className="text-[11px] text-dim mt-0.5">{label}</div>
-                  </div>
-                ))}
+                {(() => {
+                  const delta = (cur: number, prev?: number): string | null => {
+                    if (prev == null || days === 0) return null;
+                    if (!prev) return cur ? '+∞' : null;
+                    const d = Math.round(((cur - prev) / prev) * 100);
+                    return d === 0 ? '=' : `${d > 0 ? '+' : ''}${d}%`;
+                  };
+                  return [
+                    { icon: Clock, label: 'minuti ascoltati', value: fmtMin(stats.minutes), d: delta(stats.minutes, stats.prevMinutes) },
+                    { icon: Music2, label: 'brani riprodotti', value: stats.plays, d: delta(stats.plays, stats.prevPlays) },
+                    { icon: SkipForward, label: 'saltati', value: stats.skips, d: null },
+                    { icon: Heart, label: 'preferiti nuovi', value: stats.likes, d: null },
+                  ].map(({ icon: Icon, label, value, d }) => (
+                    <div key={label} className="bg-panel border border-line rounded-xl p-4">
+                      <Icon size={16} className="text-accent mb-2" />
+                      <div className="text-xl font-black tabular-nums flex items-baseline gap-1.5">
+                        {value}
+                        {d && <span className={`text-[10px] font-bold ${d.startsWith('-') ? 'text-red-400/80' : d === '=' ? 'text-dim' : 'text-emerald-400/90'}`}
+                          title="Rispetto al periodo precedente">{d}</span>}
+                      </div>
+                      <div className="text-[11px] text-dim mt-0.5">{label}</div>
+                    </div>
+                  ));
+                })()}
               </div>
 
               {/* Ritmo della giornata */}
