@@ -32,10 +32,23 @@
   `played_s` reali; i brani si aggregano per `trackBaseKey` (Live/Remaster si
   sommano); genere da events.genre con fallback tracks.genre via track_id;
   scoping user_id sempre. days=0 = da sempre (nessun confronto precedente).
-  Renderer: StatsView (overlay dalla riga statistiche della Home) — telefono
-  offline: cache per finestra `mh-listenstats-cache:u<id>:<days>`, stato vuoto
-  onesto se mai vista online (gli eventi vivono sul PC). Test:
+  Renderer: StatsView (overlay dalla riga statistiche della Home). Test:
   tests/listen-stats.test.ts.
+- **Statistiche offline-first (0.5.29+, NON regredire)**: ogni gesto
+  listen/skip/like passa dagli hook di store.ts in `localStatsLog.ts` —
+  log a rotazione per-utente `mh-statslog:u<id>` (FIFO cap 1200, voci
+  compatte). Offline, remoteApi.listenStats aggrega il log con la STESSA
+  semantica del PC (listenClass applicata all'aggregazione: il log conserva
+  il rapporto grezzo playedS/durationS — mai pre-classificare all'append)
+  e lo fonde via `mergeStats` con la snapshot per-finestra
+  `mh-listenstats-snap:u<id>:<days>` ({at, stats}) scritta a ogni risposta
+  online. Invariante anti-doppio-conteggio: nel merge entrano SOLO le voci
+  del log con ts > snap.at (ciò che era già arrivato al PC non si ripete);
+  la zona grigia (voci pre-snapshot non ancora drenate) si perde —
+  sottostima accettata e documentata, MAI risolverla includendole (è un
+  doppio conteggio certo). Offline il confronto prevMinutes/prevPlays si
+  scarta (non componibile) e il risultato porta `partial: true` — la UI lo
+  dichiara. Parità test: tests/local-stats-log.test.ts.
 - `directWarmup()` (direct.ts): al boot in standalone precarica il chunk
   youtubei.js — solo il codice, la sessione Innertube resta pigra (costa
   richieste vere). Non chiamarla in remoto pairato: 4G è prezioso.
