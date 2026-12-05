@@ -21,8 +21,8 @@ const fmtMin = (m: number): string =>
 
 // Vista "le tue statistiche": lo storico degli ascolti veri (complete/partial)
 // aggregato sul PC per finestra — stile Spotify Wrapped ma sempre disponibile.
-// A PC spento gli eventi non sono ricostruibili: stato vuoto onesto, la copia
-// cache dell'ultima finestra vista resta comunque consultabile.
+// A PC spento si aggrega il log locale del telefono fuso con l'ultima snapshot
+// del PC (stats.partial): la UI lo dichiara, niente numeri muti né doppi conteggi.
 export default function StatsView({ onClose }: { onClose: () => void }) {
   const play = useApp((s) => s.play);
   const [days, setDays] = useState(30);
@@ -62,7 +62,9 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
               <span className="bg-gradient-to-r from-accent to-accent2 bg-clip-text text-transparent">Le tue statistiche</span>
             </h1>
             <p className="text-dim mt-1 text-sm">
-              {stats?.sinceTs
+              {stats?.partial
+                ? "PC non raggiungibile — conteggi da questo telefono e dall'ultima copia del PC, storia completa al prossimo contatto."
+                : stats?.sinceTs
                 ? `Con te dal ${new Date(stats.sinceTs).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' })} — solo ascolti veri, non avvii.`
                 : 'Quello che ascolti davvero, non solo quello che avvii.'}
             </p>

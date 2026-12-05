@@ -170,9 +170,39 @@ export const remoteApi: MasterHypeApi = {
     stats: () => cached<AppStats>(`mh-stats-cache:u${myUserId()}`, () => call(IPC.libraryStats))
       .then(async (s) => (isOnline() ? s : (await import('./localData')).localStats(s)))
       .catch(async (e) => { if (isOnline()) throw e; return (await import('./localData')).localStats(null); }),
-    // Storico ascolti: vive negli eventi del PC — senza PC non è ricostruibile
-    // dal telefono (la cache tiene l'ultima copia per finestre già viste).
-    listenStats: (days) => cached<ListenStats>(`mh-listenstats-cache:u${myUserId()}:${days}`, () => call(IPC.libraryListenStats, days)),
+    // Storico ascolti: la verità completa vive negli eventi del PC. Offline
+    // non sparisce più: si aggrega il log locale del telefono (tutto ciò che
+    // è stato suonato QUI) e si fonde con l'ultima snapshot del PC — solo le
+    // voci del log successive allo snapshot, per non contare due volte ciò
+    // che era già arrivato al PC. Marcata partial: la UI lo dichiara.
+    listenStats: async (days): Promise<ListenStats> => {
+      const snapKey = `mh-listenstats-snap:u${myUserId()}:${days}`;
+      if (isOnline()) {
+        try {
+          const r = await call(IPC.libraryListenStats, days) as ListenStats;
+          if (r != null) {
+            try { localStorage.setItem(snapKey, JSON.stringify({ at: Date.now(), stats: r })); } catch { /* quota: la statistica non è vitale */ }
+            return r;
+          }
+        } catch (e) { if (isOnline()) throw e; }
+      }
+      const { statsLogRead, aggregateStatsLog, mergeStats } = await import('./localStatsLog');
+      const entries = statsLogRead();
+      let snap: { at: number; stats: ListenStats } | null = null;
+      try { snap = JSON.parse(localStorage.getItem(snapKey) ?? 'null'); } catch { /* corrotta: come assente */ }
+      if (!entries.length && !snap) throw new Error('offline — nessuna copia locale');
+      const lib = (await import('./store')).useApp.getState().library;
+      const genreMap = new Map<string, string>();
+      for (const t of lib) if (t.genre && !t.phoneOnly) genreMap.set(trackBaseKey(t.artist, t.title), t.genre);
+      const fresh = snap ? entries.filter((e) => e.ts > snap!.at) : entries;
+      const local = aggregateStatsLog(fresh, days, (bk) => genreMap.get(bk));
+      if (!snap) return local;
+      if (!fresh.length) {
+        const rest: ListenStats = { ...snap.stats, prevMinutes: undefined, prevPlays: undefined, partial: true }; // confronto non valido offline
+        return rest;
+      }
+      return mergeStats(snap.stats, local);
+    },
     like: (id, liked, ts) => call(IPC.libraryLike, id, liked, ts),
     play: (id, eid) => call(IPC.libraryPlay, id, eid),
     skip: (id, eid, playedS) => call(IPC.librarySkip, id, eid, playedS),

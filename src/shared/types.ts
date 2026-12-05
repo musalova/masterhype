@@ -252,6 +252,7 @@ export interface ListenStats {
   sinceTs: number | null;    // primo evento mai registrato ("con te da…")
   prevMinutes?: number;      // minuti nella finestra precedente equivalente
   prevPlays?: number;        // riproduzioni nella finestra precedente
+  partial?: boolean;         // true = aggregata offline dal log del telefono (storia parziale)
 }
 
 // ---- Stazioni: raccolte tipo radio per mood/genere/decennio/novità ----

@@ -1,4 +1,8 @@
 {
+  "0.5.29": [
+    "Le statistiche di ascolto ora funzionano anche a PC spento: l'app conta quello che ascolti sul telefono e lo unisce all'ultima copia del PC",
+    "Quando il PC non c'è lo vedi scritto chiaramente, e i numeri completi tornano da soli al prossimo contatto"
+  ],
   "0.5.28": [
     "Le statistiche ora ti dicono se hai ascoltato più o meno di prima: accanto ai minuti e ai brani vedi il confronto col periodo precedente"
   ],

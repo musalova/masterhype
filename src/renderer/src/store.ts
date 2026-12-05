@@ -12,6 +12,7 @@ import {
 import type { Screen } from './storePersist';
 export type { Screen };
 import { queueRemoteLike, queueLibLike, queueEvent, queueSearchPick, queueListen, queueDownload, pendingLikesMap, pendingLikeEntries } from './pendingSync';
+import { statsLogAppend } from './localStatsLog';
 import { markStrongSignal } from './skipGuard';
 import { cachedAuto, cacheAuto, offlineStation, offlineRadio } from './offlineRec';
 import { applyPendingLibOps } from './localData';
@@ -741,6 +742,7 @@ export const useApp = create<AppState>((set, get) => ({
     const local = cand && !cand.phoneOnly && (cand.id ?? 0) > 0 ? cand : undefined;
     if (local) {
       const liked = !local.liked;
+      if (liked) statsLogAppend({ k: 'i', a: local.artist, t: local.title, vid: local.videoId }); // log statistiche offline
       // PC giù: il like resta in coda sul telefono e arriva al PC al ritorno
       void api().library.like(local.id, liked).catch(() => queueLibLike(local.id, liked, { artist: local.artist, title: local.title }));
       set({ library: s.library.map((x) => (x.id === local.id ? { ...x, liked } : x)) });
@@ -749,6 +751,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (!t.videoId) return;
     const liked = !s.remoteLiked[t.videoId];
+    if (liked) statsLogAppend({ k: 'i', a: t.artist, t: t.title, vid: t.videoId }); // log statistiche offline
     const remoteLiked = { ...s.remoteLiked };
     if (liked) remoteLiked[t.videoId] = true; else delete remoteLiked[t.videoId];
     const remoteLikeList = liked
@@ -798,6 +801,7 @@ export const useApp = create<AppState>((set, get) => ({
     // (dedupe server-side su events.eid). At-least-once senza duplicati.
     const eid = crypto.randomUUID();
     const playedS = meta?.playedS;
+    if (type === 'skip') statsLogAppend({ k: 's', a: t.artist, t: t.title, vid: t.videoId }); // log statistiche offline
     if (local && (type === 'play' || type === 'skip')) {
       // Anche i conteggi locali vanno in coda: la storia di ascolto non si perde
       if (type === 'play') void api().library.play(local.id, eid).catch(() => queueEvent({ trackId: local.id, artist: t.artist, title: t.title, videoId: t.videoId, thumbnail: t.thumbnail, type: 'play', eid }));
@@ -814,6 +818,7 @@ export const useApp = create<AppState>((set, get) => ({
     const cand = lib.id != null ? lib : get().library.find((x) => x.videoId === t.videoId);
     const local = cand && !cand.phoneOnly ? cand : undefined;
     const r = { trackId: local && (local.id ?? 0) > 0 ? local.id : undefined, videoId: t.videoId, artist: t.artist, title: t.title, thumbnail: t.thumbnail, playedS, durationS: durationS ?? t.durationS, eid: crypto.randomUUID() };
+    statsLogAppend({ k: 'l', a: t.artist, t: t.title, ps: playedS, ds: durationS ?? t.durationS, vid: t.videoId, th: t.thumbnail }); // log statistiche offline
     void api().library.listen(r).catch(() => queueListen(r)); // offline: in coda, arriva al ritorno
   },
 
