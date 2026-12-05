@@ -37,6 +37,28 @@ export async function saveTextFile(name: string, text: string, mime = 'text/plai
   }
 }
 
+// Variante binaria: stessa destinazione, i byte arrivano già in base64
+// (canvas PNG, export binari). Il plugin decodifica lato nativo.
+export async function saveBinaryFile(name: string, base64: string, mime: string): Promise<string | null> {
+  if (plugin) {
+    const r = await plugin.saveToDownloads({ name, mime, data: base64 });
+    return r.path || `Download/${name}`;
+  }
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return name;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+}
+
 // Selettore file: DEVE partire dentro il gesto dell'utente (onClick sincrono),
 // altrimenti WebView/Chrome bloccano l'apertura. Risolve [] se annullato.
 export function pickFiles(accept: string, multiple = false): Promise<File[]> {

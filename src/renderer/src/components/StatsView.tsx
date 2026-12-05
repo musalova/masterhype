@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Clock, Music2, SkipForward, Heart, Flame, BarChart3 } from 'lucide-react';
+import { ArrowLeft, Clock, Music2, SkipForward, Heart, Flame, BarChart3, Share2, Play } from 'lucide-react';
 import { api } from '../api';
 import { useApp } from '../store';
 import { CoverImg } from './CoverImg';
 import { SectionTitle, Empty, LoadingState } from './common';
 import { pushBack } from '../backStack';
+import { renderWrappedCard, wrappedFileName, canvasToBase64 } from '../wrappedCard';
+import { saveBinaryFile } from '../files';
 import type { ListenStats, TrackRef } from '../../../shared/types';
 
 const PERIODS: { days: number; label: string }[] = [
@@ -43,6 +45,18 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
   // Tasto indietro Android: chiude la vista come il bottone ←
   useEffect(() => pushBack(() => { onClose(); return true; }), [onClose]);
 
+  const [sharing, setSharing] = useState(false);
+  const toast = useApp((s) => s.toast);
+  const shareCard = async () => {
+    if (!stats || sharing) return;
+    setSharing(true);
+    try {
+      const saved = await saveBinaryFile(wrappedFileName(stats), canvasToBase64(renderWrappedCard(stats)), 'image/png');
+      if (saved) toast(`Card salvata in ${saved} — pronta da condividere`, 'ok');
+    } catch { toast('Impossibile creare la card', 'err'); }
+    finally { setSharing(false); }
+  };
+
   const maxArtist = stats?.topArtists[0]?.count ?? 1;
   const maxHour = Math.max(1, ...(stats?.hourHist ?? [1]));
   const queue: TrackRef[] = (stats?.topTracks ?? [])
@@ -53,9 +67,17 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
       className="fixed inset-0 z-50 bg-bg overflow-y-auto">
       <div className="p-4 md:p-8 max-w-3xl mx-auto pb-24">
-        <button onClick={onClose} className="flex items-center gap-1.5 text-xs text-dim hover:text-txt mb-4">
-          <ArrowLeft size={14} /> Indietro
-        </button>
+        <div className="flex items-center justify-between mb-4">
+          <button onClick={onClose} className="flex items-center gap-1.5 text-xs text-dim hover:text-txt">
+            <ArrowLeft size={14} /> Indietro
+          </button>
+          {stats && stats.plays > 0 && (
+            <button onClick={() => void shareCard()} disabled={sharing}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-panel2 text-dim hover:text-txt disabled:opacity-50 transition-colors">
+              <Share2 size={13} /> {sharing ? 'Creo la card…' : 'Condividi il riepilogo'}
+            </button>
+          )}
+        </div>
         <div className="flex items-end justify-between flex-wrap gap-3 mb-5">
           <div>
             <h1 className="text-2xl md:text-3xl font-black tracking-tight">
@@ -166,7 +188,15 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
               {/* Top brani — suonabili */}
               {stats.topTracks.length > 0 && (
                 <section>
-                  <SectionTitle title="I tuoi brani" sub="Tocca per riascoltarli" />
+                  <div className="flex items-center justify-between gap-2">
+                    <SectionTitle title="I tuoi brani" sub="Tocca per riascoltarli" />
+                    {queue.length > 1 && (
+                      <button onClick={() => play(queue[0], queue)}
+                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-accent/15 text-accent hover:bg-accent/25 transition-colors shrink-0">
+                        <Play size={12} /> Riascolta tutto
+                      </button>
+                    )}
+                  </div>
                   <div className="bg-panel border border-line rounded-xl divide-y divide-line/50">
                     {stats.topTracks.map((t, i) => {
                       const ref = queue.find((q) => q.videoId === t.videoId);
