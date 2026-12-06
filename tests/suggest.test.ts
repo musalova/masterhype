@@ -90,7 +90,7 @@ vi.mock('../src/main/services/sources', () => ({
   spotifyNewReleases: async () => [],
 }));
 
-import { suggest, assistant, autoPlaylist } from '../src/main/services/recommend';
+import { suggest, assistant, autoPlaylist, takeRotated } from '../src/main/services/recommend';
 
 const resetFix = () => {
   Object.assign(FIX, defaults());
@@ -209,5 +209,27 @@ describe('assistant — prompt libero deterministico', () => {
     expect(grig?.videoId).toBe('vGrig');
     // gli affini NON esclusi restano (Vasco Rossi affine a Grignani)
     expect(all.some((t) => t.artist === 'Vasco Rossi' && t.title === 'Vivere')).toBe(true);
+  });
+});
+
+describe('takeRotated — rotazione bucket esplorazione', () => {
+  it('nessun brano si perde: i bucket parzialmente consumati conservano il resto', () => {
+    const buckets = [['a1', 'a2', 'a3'], ['b1', 'b2'], ['c1']];
+    const out: string[] = [];
+    let x: string | undefined;
+    while ((x = takeRotated(buckets)) !== undefined) out.push(x);
+    expect(out.sort()).toEqual(['a1', 'a2', 'a3', 'b1', 'b2', 'c1'].sort());
+  });
+  it('un artista per giro: il primo bucket cede un brano poi passa il turno', () => {
+    const buckets = [['a1', 'a2'], ['b1', 'b2']];
+    expect(takeRotated(buckets)).toBe('a1'); // testa di a
+    expect(takeRotated(buckets)).toBe('b1'); // testa di b (a era ruotato in coda)
+    expect(takeRotated(buckets)).toBe('a2'); // si torna ad a
+    expect(takeRotated(buckets)).toBe('b2');
+    expect(takeRotated(buckets)).toBeUndefined();
+  });
+  it('bucket vuoto o assente: nessuna eccezione', () => {
+    expect(takeRotated([])).toBeUndefined();
+    expect(takeRotated([[]])).toBeUndefined();
   });
 });

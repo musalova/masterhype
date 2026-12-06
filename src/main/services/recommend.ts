@@ -597,6 +597,17 @@ const windowShuffle = <T,>(arr: T[], win = 5): T[] => {
   return out;
 };
 
+// Pesca UN elemento dal primo bucket e ruota il bucket residuo in coda.
+// Estratta come pura per i test: un bucket esaurito esce dalla rotazione,
+// uno parzialmente consumato conserva gli elementi restanti — niente perdite.
+export const takeRotated = <T,>(buckets: T[][]): T | undefined => {
+  const b = buckets.shift();
+  if (!b) return undefined;
+  const c = b.shift();
+  if (b.length) buckets.push(b);
+  return c;
+};
+
 // Round-robin sui bucket per-artista: nessun artista occupa due posizioni vicine.
 const roundRobin = (buckets: Candidate[][]): Candidate[] => {
   const out: Candidate[] = [];
@@ -822,11 +833,15 @@ async function stationForYou(u: number, prev?: TrackRef[]): Promise<TrackRef[]> 
     if (usedKeys.has(k)) return;
     usedKeys.add(k); out.push(c);
   };
+  // L'esplorazione entra ogni ~4 posizioni pescando dai bucket a rotazione
+  // (takeRotated): prima si consumava l'intero bucket per un solo brano e gli
+  // altri sparivano dalla scaletta senza mai competere — ogni artista ora
+  // contribuisce i suoi brani, uno per giro come i familiari.
   for (let round = 0; round < 3; round++) {
     let i = 0;
     for (const b of fam) {
       push(b[round]);
-      if (++i % 4 === 0 && explore.length) push(explore.shift()![0]);
+      if (++i % 4 === 0) push(takeRotated(explore));
     }
     if (!fam.length) break;
   }

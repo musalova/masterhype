@@ -470,9 +470,14 @@ export function bumpTaste(kind: 'artist' | 'genre' | 'tag', value: string, delta
 // Prima: conteggi interi all-time — due skip di un anno fa seppellivano per
 // sempre, e i gusti che cambiano non riabilitavano mai il brano.
 export function negativeTracks(u: number): { artist: string; title: string }[] {
+  // Bound temporale in SQL: skip/hide non vengono mai potati (= memoria gusti),
+  // quindi la scansione crescerebbe per anni. Ma oltre ~598 giorni (half-life
+  // 90gg) il peso unitario scende sotto 0.01 e il fold qui sotto li scarta
+  // comunque — il bound a 600gg è semanticamente IDENTICO, solo più corto.
   const rows = getDb().prepare(
     `SELECT artist, title, type, ts FROM events
-     WHERE title IS NOT NULL AND type IN ('skip','play','hide') AND user_id=?`).all(u) as
+     WHERE title IS NOT NULL AND type IN ('skip','play','hide') AND user_id=? AND ts > ?`)
+    .all(u, Date.now() - 600 * 86_400_000) as
     { artist: string; title: string; type: string; ts: number }[];
   const now = Date.now();
   const counts = new Map<string, { sk: number; pl: number; artist: string; title: string }>();
