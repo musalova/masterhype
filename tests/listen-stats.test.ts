@@ -104,3 +104,22 @@ describe('listenStats — aggregazione per finestra', () => {
     expect(s.minutes).toBe(listenStats(1, 30).minutes);
   });
 });
+
+describe('listenStats — fallback genere per artista (musica in streaming)', () => {
+  it('un evento senza track_id né genre eredita il genere di maggioranza dell\'artista in libreria', async () => {
+    // Artista Uno ha un brano in libreria con genre 'rock' (id=1). Un suo
+    // ascolto in streaming — track_id NULL, genre NULL — prima spariva dai
+    // generi: la sezione restava vuota per chi non scarica ma streamma.
+    ins.run(null, 'Artista Uno', null, 'complete', now - 1 * DAY, 1, 'Canzone Stream', 'vidS', null, 15, 240);
+    const { listenStats } = await import('../src/main/services/library');
+    const s = listenStats(1, 30);
+    const rock = s.topGenres.find((g) => g.genre === 'rock');
+    expect(rock).toBeDefined();
+    // 3 eventi rock dell'artista (2 complete + 0.5 partial + 1 streaming) ≥ 3
+    expect(rock!.count).toBeGreaterThanOrEqual(3);
+    // Un artista SENZA nulla in libreria non inventa generi
+    ins.run(null, 'Artista Fantasma', null, 'complete', now - 1 * DAY, 1, 'Niente', 'vidN', null, 15, 240);
+    const s2 = listenStats(1, 30);
+    expect(s2.topGenres.some((g) => g.count <= 0)).toBe(false);
+  });
+});

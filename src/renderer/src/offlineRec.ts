@@ -547,6 +547,13 @@ const ITUNES_ACCEPT: [RegExp, RegExp][] = [
   [/soundtrack|colonne/, /soundtrack|score|classical|orchestr|film|original cast/i],
   [/classic/, /classical|opera|orchestr|baroque|chamber|symphon|choral|score|soundtrack|piano|violin/i],
   [/latin|reggaeton|urbano/, /latin|reggaeton|salsa|bachata|tropical|cumbia|merengue|urban|balada|mexican|tejano/i],
+  [/salsa/, /salsa|latin|tropical|cuban|merengue|bachata|cumbia|son|mambo/i],
+  [/britpop/, /alternative|rock|indie|britpop|pop/i],
+  [/trance/, /trance|electronic|dance|edm|psy|goa|techno|uplifting/i],
+  [/swing/, /jazz|swing|big band|vocal|standards|easy listening|lounge|crooner|torch/i],
+  [/ambient/, /ambient|new age|electronic|instrumental|downtempo|chill|drone|space/i],
+  // Umbrella elettronica: accetta i sottogeneri ma non pop/rock fuori tema.
+  [/electronic/, /electronic|electronica|edm|electro|house|techno|trance|dubstep|dance|synth|drum|bass|ambient|idm|breakbeat|industrial|garage/i],
   [/k.?pop/, /k.?pop|korean|asia/i],
   [/afro/, /afro|african|world|highlife|soca/i],
   [/neomelodica/, /pop|italian|vocal|easy listening|world/i],
@@ -652,7 +659,13 @@ async function itunesGate(genre: string, tracks: TrackRef[]): Promise<TrackRef[]
     await new Promise((r) => setTimeout(r, 850)); // MB: ~1 req/s
   }
   const kept = tracks.filter((t) => { const g = genres.get(normText(t.artist ?? '')); return g == null || acc.test(g); });
-  return kept.length >= 8 || kept.length >= Math.ceil(tracks.length * 0.5) ? kept : tracks;
+  // Parità col PC ("meglio una scaletta corta a tema che lunga fuori tema"):
+  // i bocciati VERIFICATI non rientrano mai — prima, se il gate filtrava più
+  // della metà del pool, tornava TUTTO il pool non filtrato e le hit pop
+  // rumorose di YouTube invadevano le stazioni di nicchia. Unico ripiego:
+  // kept vuoto (pool interamente bocciato = mapping o pool patologico).
+  if (kept.length) return kept;
+  return tracks;
 }
 
 // Pool "genere X": tuoi brani del genere + correlati upNext sui migliori +

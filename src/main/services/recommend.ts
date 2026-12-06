@@ -962,6 +962,20 @@ const STATION_TAGS: Record<string, string[]> = {
   afrobeat: ['afrobeats', 'afrobeat', 'afropop'],
   neomelodica: ['neomelodica', 'napoletana', 'italian'],
   anni70: ['70s'], anni80: ['80s'], anni90: ['90s'], anni2000: ['2000s'], anni2010: ['2010s'],
+  indie: ['indie', 'indie rock', 'indie pop'],
+  britpop: ['britpop', 'indie', '90s'],
+  'post-punk': ['post-punk', 'new wave', 'gothic rock'],
+  prog: ['progressive rock', 'prog rock', 'art rock'],
+  ska: ['ska', 'ska punk', 'rocksteady'],
+  swing: ['swing', 'big band', 'vocal jazz'],
+  eurodance: ['eurodance', 'italodance', 'dance'],
+  trance: ['trance', 'uplifting trance', 'psytrance'],
+  'deep-house': ['deep house', 'house', 'tech house'],
+  salsa: ['salsa', 'latin', 'tropical'],
+  ambient: ['ambient', 'downtempo', 'atmospheric'],
+  reggaeton: ['reggaeton', 'latin urban', 'latin'],
+  elettronica: ['electronic', 'electronica', 'edm', 'electro'],
+  anni60: ['60s'],
 };
 
 // Stazioni generiche (mood/genere/decennio): la query YT dà il catalogo di

@@ -117,7 +117,10 @@ export default function PlayerBar() {
       if (abandoned) useApp.getState().recordRemote(l.t, 'skip', { playedS: l.played });
     }
     autoSkip.current = false;
-    l.played = 0; l.last = 0;
+    // Anche la durata si resetta: restava quella del brano precedente e uno
+    // skip veloce sul brano nuovo (prima del load dei metadati) classificava
+    // l'ascolto col rapporto sbagliato.
+    l.played = 0; l.last = 0; l.dur = 0;
   };
   // Muto del DISPOSITIVO (mai sincronizzato): prima era 'mh-pref-muted' e un
   // muto premuto sul PC azzerava l'audio del telefono — dove non esisteva

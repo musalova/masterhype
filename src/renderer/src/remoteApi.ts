@@ -4,7 +4,7 @@
 // questo specchio — la connessione (conf, SSE, online) resta in remote.ts.
 
 import { IPC } from '../../shared/types';
-import { trackBaseKey } from '../../shared/taste';
+import { trackBaseKey, normText } from '../../shared/taste';
 import type { Playlist, TrackRef, ListenStats, AppStats, AppInfo, AppUpdateState, MhDevice } from '../../shared/types';
 import type { MasterHypeApi } from '../../preload/index';
 import {
@@ -193,9 +193,27 @@ export const remoteApi: MasterHypeApi = {
       if (!entries.length && !snap) throw new Error('offline — nessuna copia locale');
       const lib = (await import('./store')).useApp.getState().library;
       const genreMap = new Map<string, string>();
-      for (const t of lib) if (t.genre && !t.phoneOnly) genreMap.set(trackBaseKey(t.artist, t.title), t.genre);
+      // Artista → genere di maggioranza (come il PC): la musica in streaming
+      // non è in libreria e senza fallback la sezione generi restava vuota.
+      const artistGenreCount = new Map<string, Map<string, number>>();
+      for (const t of lib) {
+        if (!t.genre || t.phoneOnly) continue;
+        genreMap.set(trackBaseKey(t.artist, t.title), t.genre);
+        const a = normText(t.artist ?? '');
+        if (!a) continue;
+        const m = artistGenreCount.get(a) ?? new Map<string, number>();
+        m.set(t.genre, (m.get(t.genre) ?? 0) + 1);
+        artistGenreCount.set(a, m);
+      }
+      const artistGenreOf = new Map<string, string>();
+      for (const [a, m] of artistGenreCount) {
+        let best = ''; let bestN = 0;
+        for (const [g, n] of m) if (n > bestN) { best = g; bestN = n; }
+        if (best) artistGenreOf.set(a, best);
+      }
       const fresh = snap ? entries.filter((e) => e.ts > snap!.at) : entries;
-      const local = aggregateStatsLog(fresh, days, (bk) => genreMap.get(bk));
+      // bk = 'normText(artista)|titolo-base': la parte artista alimenta il fallback.
+      const local = aggregateStatsLog(fresh, days, (bk) => genreMap.get(bk) ?? artistGenreOf.get(bk.split('|')[0]));
       if (!snap) return local;
       if (!fresh.length) {
         const rest: ListenStats = { ...snap.stats, prevMinutes: undefined, prevPlays: undefined, partial: true }; // confronto non valido offline

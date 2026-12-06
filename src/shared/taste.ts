@@ -76,13 +76,16 @@ export const SEED_WEIGHT = 6;
 // ≥85% della durata (o ≥4 min senza durata nota) = ascolto completo (+1.2,
 // come un mezzo like); ≥25% E ≥30s = parziale (evento registrato, gusto 0);
 // sotto = troppo poco per contare.
+// Senza durata nota il parziale era IMPOSSIBILE (ratio=0): un ascolto di 2-3
+// minuti di uno stream senza metadati spariva dalle statistiche. Il tetto
+// assoluto di 90s approssima il 25% di un brano tipico (3-4 min).
 export const LISTEN_COMPLETE_WEIGHT = 1.2;
 export const LISTEN_MIN_S = 30;
 export const listenClass = (playedS: number, durationS?: number): 'complete' | 'partial' | null => {
   const dur = durationS && durationS > 0 ? durationS : undefined;
   const ratio = dur ? playedS / dur : 0;
   if (ratio >= 0.85 || (!dur && playedS >= 240)) return 'complete';
-  if (ratio >= 0.25 && playedS >= LISTEN_MIN_S) return 'partial';
+  if ((ratio >= 0.25 || (!dur && playedS >= 90)) && playedS >= LISTEN_MIN_S) return 'partial';
   return null;
 };
 export const listenTasteWeight = (playedS: number, durationS?: number): number =>

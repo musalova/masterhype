@@ -637,8 +637,24 @@ function listenStatsWindow(u: number, days: number, shiftDays = 0): ListenStats 
   const end = shiftDays > 0 ? Date.now() - shiftDays * 86_400_000 : Date.now();
   const since = days > 0 ? end - days * 86_400_000 : 0;
   const genreOf = new Map<number, string>();
-  for (const r of db.prepare('SELECT id, genre FROM tracks WHERE genre IS NOT NULL').all() as { id: number; genre: string }[]) {
-    if (r.genre) genreOf.set(r.id, r.genre);
+  // Artista → genere di maggioranza nella libreria: gli eventi di musica in
+  // streaming (la maggioranza) non hanno track_id né genre — senza questo
+  // fallback la sezione 'generi' delle statistiche restava sempre vuota.
+  const artistGenreCount = new Map<string, Map<string, number>>();
+  for (const r of db.prepare('SELECT id, genre, artist FROM tracks WHERE genre IS NOT NULL').all() as { id: number; genre: string; artist: string | null }[]) {
+    if (!r.genre) continue;
+    genreOf.set(r.id, r.genre);
+    const a = normText(r.artist ?? '');
+    if (!a) continue;
+    const m = artistGenreCount.get(a) ?? new Map<string, number>();
+    m.set(r.genre, (m.get(r.genre) ?? 0) + 1);
+    artistGenreCount.set(a, m);
+  }
+  const artistGenreOf = new Map<string, string>();
+  for (const [a, m] of artistGenreCount) {
+    let best = ''; let bestN = 0;
+    for (const [g, n] of m) if (n > bestN) { best = g; bestN = n; }
+    if (best) artistGenreOf.set(a, best);
   }
   const rows = db.prepare(
     `SELECT type, artist, title, video_id, thumbnail, played_s, hour, genre, track_id FROM events
@@ -667,7 +683,7 @@ function listenStatsWindow(u: number, days: number, shiftDays = 0): ListenStats 
     const a = artists.get(artist) ?? { count: 0, sec: 0 };
     a.count += w; a.sec += sec;
     artists.set(artist, a);
-    const g = r.genre ?? (r.track_id != null ? genreOf.get(r.track_id) : undefined);
+    const g = r.genre ?? (r.track_id != null ? genreOf.get(r.track_id) : undefined) ?? artistGenreOf.get(normText(artist));
     if (g) genres.set(g, (genres.get(g) ?? 0) + w);
     if (r.title) {
       const k = trackBaseKey(artist, r.title);
