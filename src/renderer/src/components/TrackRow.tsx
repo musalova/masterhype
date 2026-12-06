@@ -59,14 +59,14 @@ export default function TrackRow({ t, index, queue, radio, showAddCd = true, sho
   return (
     // Niente `layout`: su liste lunghe framer misurava ogni riga a ogni render.
     // `row-cv` (content-visibility) salta impaginazione/paint delle righe fuori schermo.
-    <motion.div initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
+    <motion.div initial={(index ?? 0) > 24 ? false : { opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.22, delay: Math.min(index ?? 0, 12) * 0.025, ease: 'easeOut' }}
       data-current={isCurrent}
       className={`track-row row-cv group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-panel2/70 transition-colors relative ${checked ? 'bg-accent/10' : ''}`}>
       {onCheck != null && (
         <input type="checkbox" checked={!!checked} onChange={(e) => onCheck(e.target.checked)}
           onClick={(e) => e.stopPropagation()}
-          className={`w-3.5 h-3.5 accent-[--color-accent] cursor-pointer shrink-0 transition-opacity ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-60'}`} />
+          className={`w-3.5 h-3.5 accent-accent cursor-pointer shrink-0 transition-opacity ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-60'}`} />
       )}
       <div className="w-6 text-xs text-dim text-center shrink-0 max-md:hidden">
         {isCurrent && buffering

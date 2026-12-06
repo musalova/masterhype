@@ -880,7 +880,7 @@ export default function PlayerBar() {
           <input aria-label="Posizione nel brano" type="range" min={0} max={dur || 0} step={0.5} value={time}
             style={{ '--range-pct': `${dur ? Math.min(100, Math.max(0, time / dur * 100)) : 0}%` } as CSSProperties}
             onChange={(e) => { const a = el(); if (a) a.currentTime = +e.target.value; }}
-            className="flex-1 h-1 accent-[--color-accent] cursor-pointer" />
+            className="flex-1 h-1 accent-accent cursor-pointer" />
           <span className="w-8">{fmt(dur)}</span>
         </div>
       </div>
@@ -945,7 +945,7 @@ export default function PlayerBar() {
             setVolume(+e.target.value);
             const a = el(); if (a) a.volume = +e.target.value;
           }}
-          className="w-24 h-1 accent-[--color-accent] cursor-pointer max-md:hidden" />
+          className="w-24 h-1 accent-accent cursor-pointer max-md:hidden" />
       </div>
 
       <AnimatePresence>

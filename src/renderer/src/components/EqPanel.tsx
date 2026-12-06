@@ -16,7 +16,7 @@ export default function EqPanel({ onClose }: { onClose: () => void }) {
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
       transition={{ duration: 0.18 }}
-      className="absolute bottom-24 right-4 w-80 max-w-[92vw] bg-panel border border-line rounded-xl shadow-2xl shadow-black/60 flex flex-col z-50 overflow-hidden">
+      className="absolute bottom-24 right-4 w-80 max-w-[92vw] bg-panel border border-line rounded-xl shadow-2xl shadow-black/60 flex flex-col z-50 overflow-hidden max-md:fixed max-md:left-1/2 max-md:right-auto max-md:-translate-x-1/2 max-md:bottom-[calc(var(--mobile-nav-height)+6rem)]">
       <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <span className="text-sm font-semibold flex items-center gap-2">
           Equalizzatore
@@ -51,7 +51,7 @@ export default function EqPanel({ onClose }: { onClose: () => void }) {
             <input aria-label={`Banda ${b.label}`} type="range" min={-12} max={12} step={1} value={eq.gains[i] ?? 0}
               disabled={!eq.enabled}
               onChange={(e) => setEq((p) => ({ enabled: p.enabled, gains: p.gains.map((v, j) => (j === i ? +e.target.value : v)) }))}
-              className="flex-1 h-1 accent-[--color-accent] cursor-pointer disabled:opacity-40" />
+              className="flex-1 h-1 accent-accent cursor-pointer disabled:opacity-40" />
             <span className={`w-9 text-[10px] text-right tabular-nums shrink-0 ${eq.gains[i] ? 'text-accent' : 'text-dim'}`}>
               {(eq.gains[i] ?? 0) > 0 ? '+' : ''}{eq.gains[i] ?? 0}
             </span>

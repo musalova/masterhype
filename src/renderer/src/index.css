@@ -269,6 +269,9 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   scroll-behavior: smooth; scrollbar-width: none;
 }
 .shelf::-webkit-scrollbar { display: none; }
+.hscroll { scrollbar-width: none; scroll-snap-type: x proximity; }
+.hscroll::-webkit-scrollbar { display: none; }
+.hscroll > * { scroll-snap-align: start; }
 
 /* Poster Netflix: a riposo pulito, all'hover si ingrandisce con ombra profonda.
    z-index alto all'hover per "saltare fuori" dalla riga. */

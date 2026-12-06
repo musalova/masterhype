@@ -21,7 +21,7 @@ function DesktopUpdateCard() {
           <div className="flex items-start gap-3">
             <span className="w-9 h-9 rounded-xl bg-accent/15 text-accent flex items-center justify-center shrink-0"><Monitor size={17} /></span>
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-bold">MasterHype {u.version} pronto</div>
+              <div className="text-sm font-bold">OPLAY {u.version} pronto</div>
               <div className="text-[11px] text-dim leading-snug mt-0.5">
                 Scaricato e verificato. Riavvia ora, oppure si installerà da solo quando esci dal tray — libreria, profili e telefoni collegati restano intatti.
               </div>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { normText } from '../../../shared/taste';
 import { usePersistedState } from '../persist';
 import { Sparkles, Zap, CloudSun, Car, PartyPopper, Disc3, Compass, ChevronRight, Download, RefreshCw, Play, X, Wand2, Dumbbell, Heart, Moon, Flag, Sun, UserX, UserPlus, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -28,8 +29,7 @@ const VIBES = [
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 // Stessa normalizzazione del main: "Ligabue" ≡ "LIGABUE", accenti e punteggiatura ignorati
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
-const tkey = (t: SuggestedTrack) => `${norm(t.artist)}|${norm(t.title)}`;
+const tkey = (t: SuggestedTrack) => `${normText(t.artist)}|${normText(t.title)}`;
 
 // Riga risultato con azioni "sostituisci" e "rimuovi"
 function ResultRow({ t, i, queue, onSwap, onRemove }: {
@@ -228,7 +228,7 @@ export default function Assistant() {
               <div>
                 <div className="text-sm font-medium mb-2">Scoperte <span className="text-accent font-bold">{discovery}%</span></div>
                 <input type="range" min={0} max={100} step={10} value={discovery} onChange={(e) => setDiscovery(+e.target.value)}
-                  className="w-full h-1.5 accent-[--color-accent] mt-2.5" />
+                  className="w-full h-1.5 accent-accent mt-2.5" />
                 <div className="flex justify-between text-[11px] text-dim mt-1">
                   <span>Solo preferiti</span><span>Solo novità</span>
                 </div>

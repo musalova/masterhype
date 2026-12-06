@@ -439,7 +439,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
             aria-label="Volume" title="Volume"
             style={{ '--range-pct': `${(muted ? 0 : volume) * 100}%` } as CSSProperties}
             onChange={(e) => { setMuted(false); setVolume(+e.target.value); }}
-            className="flex-1 h-1 accent-[--color-accent] cursor-pointer" />
+            className="flex-1 h-1 accent-accent cursor-pointer" />
         </div>
         <div className="flex items-center gap-1.5 shrink-0 max-md:ml-auto">
           <button onClick={() => setMode(cinema ? 'split' : 'cinema')} title={cinema ? 'Mostra testo e coda (C)' : 'Modalità cinema: solo video (C)'} className={iconBtn}>
@@ -509,7 +509,7 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
               aria-label="Posizione nel brano" title="Posizione nel brano"
               style={{ '--range-pct': `${dur ? Math.min(100, Math.max(0, (time / dur) * 100)) : 0}%` } as CSSProperties}
               onChange={(e) => onSeek(+e.target.value)}
-              className="flex-1 h-1 accent-[--color-accent] cursor-pointer" />
+              className="flex-1 h-1 accent-accent cursor-pointer" />
             <span className="w-9">{fmtT(dur)}</span>
           </div>
           <div className="mt-2 flex items-center justify-center gap-8">

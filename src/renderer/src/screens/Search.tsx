@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { normText } from '../../../shared/taste';
 import { Search as SearchIcon, Disc3, User, ListMusic, Sparkles, Heart, ChevronRight, History, X, Radio, Play, Shuffle, TrendingUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../api';
@@ -14,7 +15,6 @@ import { localLibraryMatches, mergeLibraryFirst } from '../searchLocal';
 import { STATIONS } from '../../../shared/types';
 import type { SearchResult, TrackRef, ArtistPage, TopResult, ArtistRef, AlbumRef, PlaylistRef } from '../../../shared/types';
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').trim();
 
 // Cronologia ricerche (localStorage, max 8) — PER PROFILO come le altre
 // code/stati: gusti e ricerche di "Mamma" non devono apparire su "Papà".
@@ -31,7 +31,7 @@ const loadHist = (): string[] => {
   } catch { return []; }
 };
 const pushHist = (h: string[], s: string) => {
-  const next = [s, ...h.filter((x) => norm(x) !== norm(s))].slice(0, 8);
+  const next = [s, ...h.filter((x) => normText(x) !== normText(s))].slice(0, 8);
   try { localStorage.setItem(HIST_KEY(), JSON.stringify(next)); } catch { /* quota */ }
   return next;
 };
@@ -87,7 +87,7 @@ function PlaylistCard({ p, onOpen, i = 0 }: { p: PlaylistRef; onOpen: () => void
 
 // Griglia orizzontale scrollabile
 function HScroll({ children }: { children: React.ReactNode }) {
-  return <div className="flex gap-4 overflow-x-auto pb-2">{children}</div>;
+  return <div className="hscroll flex gap-4 overflow-x-auto pb-2">{children}</div>;
 }
 
 // Elenco brani
@@ -126,15 +126,15 @@ export default function Search() {
   useEffect(() => {
     void api().library.stats().then((s) => {
       setTopArtists(new Set([
-        ...s.topArtists.map((a) => norm(a.artist)),
-        ...library.map((t) => norm(t.artist)),
+        ...s.topArtists.map((a) => normText(a.artist)),
+        ...library.map((t) => normText(t.artist)),
       ]));
       // I nomi nel profilo sono normalizzati (lowercase): title-case per la UI
       setTopArtistNames(s.topArtists.slice(0, 6).map((a) =>
         a.artist.replace(/\b\p{L}/gu, (c) => c.toUpperCase())));
     }).catch(() => {
       // PC spento: badge "Nei tuoi gusti" dalla sola libreria cachata
-      setTopArtists(new Set(useApp.getState().library.map((t) => norm(t.artist))));
+      setTopArtists(new Set(useApp.getState().library.map((t) => normText(t.artist))));
     });
     // Solo sul NUMERO di brani: un like cambia l'array `library` ma non gli
     // artisti — rifare stats() a ogni cuoricino sarebbe una fetch inutile.
@@ -197,14 +197,14 @@ export default function Search() {
   useEffect(() => {
     const t = setTimeout(() => {
       const s = q.trim();
-      if (!s || norm(s) === norm(lastQ.current)) { if (!s) { setSugg([]); setSuggOpen(false); } return; }
+      if (!s || normText(s) === normText(lastQ.current)) { if (!s) { setSugg([]); setSuggOpen(false); } return; }
       const id = ++suggReq.current;
       void api().yt.suggest(s).then((list) => {
         if (suggReq.current !== id) return;
         // Risposta arrivata DOPO che la ricerca su questo testo è già partita:
         // riaprire il dropdown coprirebbe i risultati — sopprimi.
-        if (norm(s) === norm(lastQ.current)) return;
-        setSugg(list.filter((x) => norm(x) !== norm(s)));
+        if (normText(s) === normText(lastQ.current)) return;
+        setSugg(list.filter((x) => normText(x) !== normText(s)));
         setSuggIdx(-1);
         setSuggOpen(true);
       }).catch(() => {});
@@ -294,7 +294,7 @@ export default function Search() {
     if (track) useApp.getState().play(track, res?.songs.length ? res.songs : [track]);
   };
 
-  const knownArtist = (name: string) => topArtists.has(norm(name));
+  const knownArtist = (name: string) => topArtists.has(normText(name));
   // Ricerca globale stile Spotify: i brani già posseduti vengono prima dei
   // risultati YouTube, deduplicati per videoId/titolo-base anche se restano streamabili.
   const libraryHits = res ? localLibraryMatches(library, lastQ.current) : [];
@@ -307,7 +307,7 @@ export default function Search() {
         <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} autoFocus
           type="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false}
           placeholder="Cosa vuoi ascoltare? Brano, artista o album"
-          onFocus={() => { if (sugg.length && q.trim() && norm(q) !== norm(lastQ.current)) setSuggOpen(true); }}
+          onFocus={() => { if (sugg.length && q.trim() && normText(q) !== normText(lastQ.current)) setSuggOpen(true); }}
           onBlur={() => setSuggOpen(false)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
