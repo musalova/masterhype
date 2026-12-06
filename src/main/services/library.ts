@@ -1,6 +1,6 @@
 import { getDb } from '../db';
 import type { LibraryTrack, Playlist, AppStats, ListenStats, RemoteLike, TrackRef } from '../../shared/types';
-import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey, normText, negUnitWeight, negBuried } from '../../shared/taste';
+import { signalWeight, TAG_SPILL, cleanTitle, decayedWeight, SKIP_ANNUL_WINDOW_MS, trackBaseKey, normText, negUnitWeight, negBuried, isPlaceholderArtist } from '../../shared/taste';
 
 // Re-export di compatibilità: la formula vive in shared/taste.ts (unica fonte
 // PC↔telefono) — backup.ts e gli altri consumatori main non cambiano import.
@@ -278,6 +278,12 @@ const saneTs = (ts: number | undefined): number => {
 // tag/genere noti dell'artista e sul genere ID3 del file (stessa cascata in
 // positivo e — per la compensazione del play annullato — in negativo).
 function applyArtistSignal(artist: string, weight: number, trackId: number | null, u: number): void {
+  // Artista placeholder ('Sconosciuto', 'Importato'… — metadati mancanti, non
+  // un'entità): l'evento resta storia d'ascolto ma il gusto non si insegna —
+  // il peso accumulato non serve a niente (i suggerimenti lo escludono già)
+  // e finisce solo in cima ad "Artisti che ami". Parità col telefono:
+  // shared/taste.isPlaceholderArtist, stesso filtro in pushTaste/collectArtistSignals.
+  if (isPlaceholderArtist(artist)) return;
   bumpTaste('artist', artist, weight, u);
   // Deduzione dei generi: cascata Last.fm → iTunes → MusicBrainz (la STESSA di
   // seedTaste e del gate di genere). Mai chiamare lastfmArtistTags diretto:

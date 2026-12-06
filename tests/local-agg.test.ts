@@ -243,3 +243,34 @@ describe('robustezza', () => {
     expect(() => compactEvents([ev('X', 'S', 'play', now)])).not.toThrow();
   });
 });
+
+describe('artisti placeholder — parità col PC anche senza PC', () => {
+  it('pushTaste non piega mai un placeholder nella memoria compattata', () => {
+    compactEvents([
+      ev('Sconosciuto', 'Brano X', 'play', now - 1000),
+      ev('Sconosciuto', 'Brano Y', 'play', now - 900),
+      ev('Importato', 'Brano Z', 'play', now - 800),
+    ]);
+    const base = aggTasteBase('artist');
+    expect(base.has('sconosciuto')).toBe(false);
+    expect(base.has('importato')).toBe(false);
+  });
+  it('le coppie col placeholder non entrano nei co-ascolti', () => {
+    compactEvents([
+      ev('Sconosciuto', 'Brano X', 'play', now - 10 * 60_000),
+      ev('Artista Vero', 'Brano Y', 'play', now - 9 * 60_000),
+    ]);
+    expect(aggCoocRows().length).toBe(0);
+  });
+  it('bonifica in lettura: pesi placeholder compattati prima del filtro spariscono', () => {
+    // Simula un aggregato scritto PRIMA della correzione: 'sconosciuto' grosso.
+    const agg = loadAgg();
+    agg.artists['sconosciuto'] = { w: 50, t: now };
+    agg.cooc['artista vero|sconosciuto'] = { n: 5, t: now };
+    data.set('mh-local-agg:u1', JSON.stringify(agg));
+    resetAggMemForTests();
+    const reloaded = loadAgg();
+    expect(reloaded.artists['sconosciuto']).toBeUndefined();
+    expect(reloaded.cooc['artista vero|sconosciuto']).toBeUndefined();
+  });
+});

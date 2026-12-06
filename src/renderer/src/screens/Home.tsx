@@ -4,7 +4,7 @@ import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Ra
 import { useApp } from '../store';
 import { api, isRemote } from '../api';
 import { isOnline, resyncWhen, pcGone, isStandalone, myUserId } from '../remote';
-import { pickHeroIndex, heroThumbUrl, HERO_POOL } from '../heroPick';
+import { pickHeroIndex, heroThumbUrl, heroSlot, readHeroMemory, writeHeroMemory, HERO_POOL } from '../heroPick';
 import { usePersistedState } from '../persist';
 import { Shelf, TrackPoster } from '../components/Shelf';
 import { CoverImg } from '../components/CoverImg';
@@ -270,17 +270,22 @@ export default function Home() {
   // brano appena ascoltato, mai lo stesso della finestra precedente.
   const heroPool: (SuggestedTrack | TrackRef)[] = (sugg.length ? sugg : charts).slice(0, HERO_POOL) as (SuggestedTrack | TrackRef)[];
   const heroKey = `mh-hero-last:u${myUserId()}`;
-  const lastVid = (() => { try { return localStorage.getItem(heroKey) ?? undefined; } catch { return undefined; } })();
+  const slot = heroSlot();
+  const lastVid = (() => { try { return readHeroMemory(localStorage.getItem(heroKey), slot); } catch { return undefined; } })();
   const recentVids = new Set(recent.map((t) => t.videoId).filter((v): v is string => !!v));
   const heroIdx = pickHeroIndex(heroPool, { lastVid, recentVids });
   const hero = heroIdx >= 0 ? heroPool[heroIdx] : undefined;
   const heroReason = hero && 'reason' in hero ? (hero as SuggestedTrack).reason : undefined;
   // Memoria anti-ripetizione: serve quando la lista si rigenera sotto lo
   // stesso indice — senza, la finestra nuova potrebbe riproporre lo stesso.
+  // Slot-aware: il vid salvato porta la finestra in cui è stato mostrato e
+  // l'esclusione scatta solo dalla finestra successiva — salvare il brano in
+  // vetrina NON lo auto-esclude (altrimenti a ogni re-render il pick
+  // rimbalza sul candidato accanto: copertina che alterna due brani).
   useEffect(() => {
     if (!hero?.videoId) return;
-    try { localStorage.setItem(heroKey, hero.videoId); } catch { /* quota */ }
-  }, [hero?.videoId, heroKey]);
+    try { localStorage.setItem(heroKey, writeHeroMemory(hero.videoId, slot)); } catch { /* quota */ }
+  }, [hero?.videoId, heroKey, slot]);
   const { url: heroBg, fallback: heroBgFallback } = heroThumbUrl(hero?.thumbnail);
   // Precarica il backdrop dell'hero: senza questo l'immagine appare a scatti
   // (metà scaricata o in ritardo); con la preload entra in fade, già decodificata.

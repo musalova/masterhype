@@ -2,7 +2,7 @@ import { STATIONS } from '../../shared/types';
 import type { AssistantRequest, AssistantResult, LibraryTrack, RemoteLike, SuggestedTrack, TrackRef, TrendItem } from '../../shared/types';
 import { myUserId, isStandalone } from './remote';
 import { localTaste, mergeTaste, localSkipKeys, trackBaseKey, localAffinity, localContextBoosts, localCooc, knownLibrary, localRecent } from './localData';
-import { normText, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained } from '../../shared/taste';
+import { normText, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, isPlaceholderArtist } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 import { spillGenreOf, gcGet, gcHas, gcSet } from './spillGenres';
 
@@ -157,7 +157,7 @@ function tasteOrder(list: TrackRef[]): TrackRef[] {
         artistWeight: t.w.get(normText(x.artist)) ?? 0,
         trackWeight: aff.get(bk) ?? 0,
       });
-      return normText(x.artist) !== 'sconosciuto' && clean
+      return !isPlaceholderArtist(x.artist) && clean
         && !blockedLocal(t, x.artist) && !t.neg.has(bk);
     })
     .map((x, i) => {

@@ -11,7 +11,7 @@
 
 import { getDb } from '../db';
 import { bumpTaste, tasteProfile } from './library';
-import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT, AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, trackBaseKey, decayedWeight } from '../../shared/taste';
+import { normText, LISTEN_COMPLETE_WEIGHT, listenClass, junkArtist, SEED_WEIGHT, AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, trackBaseKey, decayedWeight, isPlaceholderArtist } from '../../shared/taste';
 import { charts } from './ytmusic';
 import { mapLimit } from './util';
 import { deezerChart, deezerArtistTop, itunesArtistGenre } from './sources';
@@ -48,6 +48,11 @@ export function enrichEvent(eventId: number | bigint, type: string, artist: stri
       `SELECT artist FROM events WHERE user_id=? AND type='play' AND id<>? AND ts BETWEEN ? AND ? AND artist IS NOT NULL
        ORDER BY ts DESC LIMIT 1`).get(u, eventId, ts - SESSION_MS, ts) as { artist: string } | undefined;
     if (!prev) return;
+    // Coppie col placeholder ('sconosciuto'…): insegnano un legame verso un
+    // non-artista — rumore puro per i suggerimenti. Il brano successivo si
+    // accoppierà col precedente reale alla prossima occasione (approssimazione
+    // accettata: la catena A→X→B perde la coppia A-B, non si inventa nulla).
+    if (isPlaceholderArtist(artist) || isPlaceholderArtist(prev.artist)) return;
     const a = normArtist(prev.artist), b = normArtist(artist);
     if (!a || !b || a === b) return;
     const [x, y] = a < b ? [a, b] : [b, a];
@@ -93,7 +98,9 @@ export function recordListen(r: ListenReport, u: number): void {
   enrichEvent(res.lastInsertRowid, type, r.artist, u);
   // Come recordEvent: il completamento drenato dal telefono entra col valore
   // decaduto alla data dell'ascolto, non ringiovanito al giorno del drain.
-  if (type === 'complete') bumpTaste('artist', r.artist, decayedWeight(LISTEN_COMPLETE_WEIGHT, ts), u);
+  // Artisti placeholder: stessa esclusione di applyArtistSignal — il +1.2 di
+  // un ascolto completo non deve gonfiare un non-artista.
+  if (type === 'complete' && !isPlaceholderArtist(r.artist)) bumpTaste('artist', r.artist, decayedWeight(LISTEN_COMPLETE_WEIGHT, ts), u);
 }
 
 // ---- Contesto orario: cosa ascolti di solito a quest'ora ----

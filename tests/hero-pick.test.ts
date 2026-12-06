@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pickHeroIndex, heroThumbUrl, HERO_SLOT_MS } from '../src/renderer/src/heroPick';
+import { pickHeroIndex, heroThumbUrl, heroSlot, readHeroMemory, writeHeroMemory, HERO_SLOT_MS } from '../src/renderer/src/heroPick';
 
 // Vetrina Home: rotazione a finestre, anti-ripetizione, skip dei già ascoltati,
 // upgrade thumbnail dei due host — logica pura, niente rete.
@@ -91,5 +91,47 @@ describe('pickHeroIndex — stride giornaliero (utenti abitudinari)', () => {
       }
       expect(seen.size).toBe(len); // ciclo completo prima di ripetere
     }
+  });
+});
+
+describe('memoria anti-ripetizione slot-aware — regressione ping-pong', () => {
+  it('il brano in vetrina NON si auto-esclude dentro la stessa finestra', () => {
+    // Scenario del bug: la Home salva il vid mostrato e lo rilegge a ogni
+    // render. Con la memoria non slot-aware il pick escludeva il brano in
+    // vetrina, rimbalzava sull'altro candidato, lo salvava, e rimbalzava
+    // indietro — copertina che alterna due brani a ogni re-render.
+    const pool = [c('a'), c('b'), c('c')];
+    const now = at(10);
+    const slot = heroSlot(now);
+    // Primo pick: nessuna memoria
+    const first = pool[pickHeroIndex(pool, { now })].videoId;
+    // La Home salva e rilegge nella STESSA finestra (re-render)
+    const mem = writeHeroMemory(first, slot);
+    const lastVid = readHeroMemory(mem, slot);
+    expect(lastVid).toBeUndefined(); // stesso slot: nessuna esclusione
+    const second = pool[pickHeroIndex(pool, { now, lastVid })].videoId;
+    expect(second).toBe(first); // stabile — niente ping-pong
+    // E resta stabile anche iterando il ciclo scrivi→leggi→pick
+    const mem2 = writeHeroMemory(second, slot);
+    const third = pool[pickHeroIndex(pool, { now, lastVid: readHeroMemory(mem2, slot) })].videoId;
+    expect(third).toBe(first);
+  });
+  it('l\'esclusione scatta nella finestra SUCCESSIVA (anti-ripetizione vera)', () => {
+    const slot = heroSlot(at(10));
+    const mem = writeHeroMemory('a', slot);
+    // finestra dopo: il vid salvato conta come "ultimo mostrato"
+    expect(readHeroMemory(mem, slot + 1)).toBe('a');
+    // e il pick lo evita se c'è alternativa
+    const pool = [c('a'), c('b')];
+    const i = pickHeroIndex(pool, { now: at(11), lastVid: 'a' });
+    expect(pool[i].videoId).toBe('b');
+  });
+  it('formato legacy (vid nudo) e corrotto: niente memoria, niente crash', () => {
+    expect(readHeroMemory('abc123xyz99', 5)).toBeUndefined();
+    expect(readHeroMemory('{non json', 5)).toBeUndefined();
+    expect(readHeroMemory(null, 5)).toBeUndefined();
+    // salvare nel formato nuovo rende la memoria di nuovo efficace
+    const slot = heroSlot(at(2));
+    expect(readHeroMemory(writeHeroMemory('v', slot), slot + 1)).toBe('v');
   });
 });

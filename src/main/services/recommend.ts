@@ -7,7 +7,7 @@ import { getDb } from '../db';
 import { mapLimit } from './util';
 import type { TrackRef, SuggestedTrack, AssistantRequest, AssistantResult, StationDef } from '../../shared/types';
 import { STATIONS } from '../../shared/types';
-import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle, type JunkFilterOpts } from '../../shared/taste';
+import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle, isPlaceholderArtist, type JunkFilterOpts } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 export { parsePrompt }; // re-export: i test e ipc lo importano da qui
 
@@ -121,7 +121,7 @@ function addCand(map: Map<string, Candidate>, title: string, artist: string, sou
   title = cleanTitle(title, artist);
   // Senza artista reale il candidato non è punteggiabile (né gusto né tag) e
   // in scaletta si vede come "Sconosciuto" — meglio non averlo.
-  if (!title || !artist || norm(artist) === 'sconosciuto') return;
+  if (!title || !artist || isPlaceholderArtist(artist)) return;
   const { taste, verifiedArtist, ...fields } = extra ?? {};
   // Canali-compilation/megamix YouTube: filtrati presto, ma col contesto —
   // artista verificato dalla fonte o peso positivo nel profilo non sono spam.
@@ -684,7 +684,7 @@ const candOk = (t: TasteCtx, c: Candidate): boolean =>
 // Ciò che hai suonato di recente esce, così ogni apertura propone novità.
 function stationFilterCtx(list: TrackRef[], t: TasteCtx): TrackRef[] {
   return list.filter((x) =>
-    norm(x.artist) !== 'sconosciuto' && // senza artista reale la riga appare rotta
+    !isPlaceholderArtist(x.artist) && // senza artista reale la riga appare rotta
     !junkTrack(x.artist, x.title, x.durationS, junkOptsFor(t, x.artist, x.title, !!x.verifiedArtist)) && // no canali-megamix
     !artistBlocked(t, x.artist) &&
     !t.negKeys.has(baseKey(x.artist, x.title)) &&

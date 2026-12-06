@@ -34,6 +34,25 @@ export const baseTitleOf = (t: string): string => normText(
 export const trackBaseKey = (artist: string, title: string): string =>
   `${normText(artist)}|${baseTitleOf(title)}`;
 
+// Artista "placeholder": NON un'entità reale ma il ripiego di quando i
+// metadati mancano — 'Sconosciuto' (fallback ytparse su upload senza artista),
+// 'Importato' (file locali senza tag), 'Unknown Artist' dei tag ID3, i
+// contenitori da compilation. Impararli come artisti avvelena il profilo:
+// 93 play reali finiti su 'sconosciuto' lo avevano reso il 7° "artista amato"
+// (peso 121) con decine di co-occorrenze fantasma — mentre i suggerimenti lo
+// escludono già come candidato, quindi il peso accumulato non serve a NULLA.
+// Regola: l'EVENTO resta (è storia d'ascolto vera) ma il gusto e le
+// co-occorrenze non si insegnano — né sul PC né sul telefono (parità).
+// Esportato per la migrazione db.ts (bonifica SQL delle righe esistenti):
+// la lista è UNICA — chi la tocca lo fa qui.
+export const PLACEHOLDER_ARTISTS = new Set([
+  'sconosciuto', 'artista sconosciuto', 'importato',
+  'unknown', 'unknown artist', 'imported',
+  'various', 'various artists', 'artisti vari',
+]);
+export const isPlaceholderArtist = (artist: string | null | undefined): boolean =>
+  PLACEHOLDER_ARTISTS.has(normText(artist ?? ''));
+
 // Forma leggibile di un tag/genere normalizzato: title-case semplice, ma le
 // sigle musicali restano maiuscole ("r&b" → "R&B", non "R&b").
 export const displayTag = (s: string): string =>

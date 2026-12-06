@@ -31,17 +31,22 @@ export interface HeroPickOpts {
   recentVids?: Set<string>; // videoId ascoltati di recente
 }
 
+// Numero della finestra temporale corrente. + il numero del giorno: senza,
+// chi apre l'app sempre alla stessa ora (commute, sera) con un pool la cui
+// dimensione divide le 72 finestre del giorno vedrebbe SEMPRE lo stesso
+// candidato. Lo stride giornaliero fa avanzare la rotazione di una posizione
+// al dì a parità di orario.
+export function heroSlot(now = Date.now(), slotMs = HERO_SLOT_MS): number {
+  return Math.floor(now / slotMs) + Math.floor(now / 86_400_000);
+}
+
 // Indice nel pool del candidato da mostrare in questa finestra.
 export function pickHeroIndex(pool: HeroCandidate[], opts: HeroPickOpts = {}): number {
   if (!pool.length) return -1;
   if (pool.length === 1) return 0;
   const now = opts.now ?? Date.now();
   const slotMs = opts.slotMs ?? HERO_SLOT_MS;
-  // + il numero del giorno: senza, chi apre l'app sempre alla stessa ora
-  // (commute, sera) con un pool la cui dimensione divide le 72 finestre del
-  // giorno vedrebbe SEMPRE lo stesso candidato. Lo stride giornaliero fa
-  // avanzare la rotazione di una posizione al dì a parità di orario.
-  const slot = Math.floor(now / slotMs) + Math.floor(now / 86_400_000);
+  const slot = heroSlot(now, slotMs);
   const start = slot % pool.length;
 
   const isRecent = (c: HeroCandidate) => !!c.videoId && !!opts.recentVids?.has(c.videoId);
@@ -63,6 +68,34 @@ export function pickHeroIndex(pool: HeroCandidate[], opts: HeroPickOpts = {}): n
     }
   }
   return start;
+}
+
+// ---- Memoria anti-ripetizione slot-aware ----
+// Il guardrail "mai il brano della finestra precedente" funziona solo se la
+// memoria distingue le finestre: il vid mostrato NELLA finestra corrente non
+// deve MAI escludere sé stesso. Prima la chiave era un vid nudo riletto a
+// ogni render: dopo il primo pick il brano in vetrina si auto-escludeva, la
+// scelta rimbalzava sull'altro candidato, veniva salvata, e si auto-escludeva
+// a sua volta — ping-pong infinito tra due brani a ogni re-render (la
+// copertina "che glitcha e cambia in continuazione"). Salvando lo slot
+// insieme al vid, l'esclusione vale solo DA una finestra all'altra.
+export interface HeroMemory { slot: number; vid: string }
+
+// Legge la memoria: il vid conta come "ultimo mostrato" solo se salvato in
+// una finestra DIVERSA da quella corrente. Formato legacy (vid nudo, pre
+// slot-aware): non è JSON valido → parse fallisce → niente memoria — una
+// finestra di transizione può ripetere, poi il formato nuovo prende il posto.
+export function readHeroMemory(json: string | null, slot: number): string | undefined {
+  if (!json) return undefined;
+  try {
+    const m = JSON.parse(json) as Partial<HeroMemory> | null;
+    if (m && typeof m.vid === 'string' && typeof m.slot === 'number' && m.slot !== slot) return m.vid;
+  } catch { /* formato legacy o corrotto */ }
+  return undefined;
+}
+
+export function writeHeroMemory(vid: string, slot: number): string {
+  return JSON.stringify({ slot, vid } satisfies HeroMemory);
 }
 
 // URL della thumbnail per il backdrop, alla massima risoluzione nota.

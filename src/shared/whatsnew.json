@@ -1,4 +1,8 @@
 {
+  "0.5.35": [
+    "Corretto il profilo dei gusti: brani senza artista reale (\"Sconosciuto\", \"Importato\"…) non finiscono più in cima agli artisti che ami — i suggerimenti e le radio tornano a rispecchiare i tuoi artisti veri",
+    "Il brano in vetrina nella Home cambia più spesso e non si ripete alla stessa ora ogni giorno"
+  ],
   "0.5.34": [
     "Corretto un caso raro: se azzeri i gusti mentre sei senza PC e la sincronizzazione si interrompe a metà, i tuoi ascolti successivi non rischiano più di essere cancellati per errore"
   ],

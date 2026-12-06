@@ -1360,6 +1360,26 @@ distacco. Regressione coperta da tests/taste-parity/taste-fold/local-data.
 
 ## Passaggio telefono-device-principale (dicembre 2026) — vincoli da non regredire
 
+- **Artisti placeholder MAI nel profilo gusti (invariante, dicembre 2026)**:
+  'Sconosciuto' (fallback ytparse su upload senza artista), 'Importato' (file
+  locali senza tag), 'Unknown Artist', 'Various Artists'… NON sono entità
+  reali. Il motore li escludeva già dai suggerimenti come candidati ma
+  continuava a IMPARARLI: peso gigante in cima ad "Artisti che ami" (nel DB
+  reale 'sconosciuto' era 7° con 121 punti) + co-occorrenze fantasma.
+  `isPlaceholderArtist`/`PLACEHOLDER_ARTISTS` in shared/taste.ts è l'UNICA
+  lista — filtra in applyArtistSignal+recordListen+enrichEvent cooc (PC) e
+  pushTaste+collectArtistSignals+cooc compattati (telefono): l'EVENTO resta
+  storia d'ascolto (statistiche), il gusto e le coppie no. Migrazione DB
+  passo 3 = bonifica delle righe taste_profile/artist_cooc esistenti (gli
+  eventi NON si toccano); localAgg si auto-bonifica in lettura (loadAgg).
+  Test: engine.test.ts, local-agg.test.ts, taste-parity.test.ts.
+- **Vetrina Home: memoria anti-ripetizione SLOT-AWARE (invariante)**:
+  `mh-hero-last` salva `{slot, vid}` via writeHeroMemory e l'esclusione vale
+  solo da una finestra all'altra (readHeroMemory torna undefined dentro lo
+  stesso slot). Mai salvare il vid nudo riletto a ogni render: il brano in
+  vetrina si auto-escludeva, il pick rimbalzava sul candidato accanto e
+  viceversa — copertina che alterna due brani a ogni re-render. Regressione
+  in tests/hero-pick.test.ts.
 - **localAgg.ts — memoria compattata permanente**: in modalità senza PC le
   code pendingSync non drenano MAI e i cap (1500 eventi/800 listen) bastano
   per 3-8 settimane di uso intenso: l'eviction cancellava la storia più

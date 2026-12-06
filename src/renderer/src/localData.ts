@@ -3,7 +3,7 @@ import {
   signalWeight, listenTasteWeight, listenClass, trackBaseKey, SEED_WEIGHT,
   decayedWeight, foldTasteSignals, annulPlaysForSkips, normText,
   AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, affinityOf, TAG_SPILL,
-  negUnitWeight, negBuried,
+  negUnitWeight, negBuried, isPlaceholderArtist,
 } from '../../shared/taste';
 import type { TasteSignal } from '../../shared/taste';
 import { myUserId } from './remote';
@@ -197,7 +197,9 @@ function collectArtistSignals(u: number, libSynthesis: boolean): Map<string, Tas
   const out = new Map<string, TasteSignal[]>();
   const push = (artist: string | undefined, ts: number | undefined, delta: number) => {
     const a = artist?.trim().toLowerCase();
-    if (!a || a.startsWith('[object') || !delta) return;
+    // Placeholder esclusi come sul PC (applyArtistSignal): un non-artista non
+    // deve pesare nel profilo — parità in shared/taste.isPlaceholderArtist.
+    if (!a || a.startsWith('[object') || !delta || isPlaceholderArtist(artist)) return;
     const l = out.get(a) ?? [];
     l.push({ ts: ts ?? Date.now(), delta });
     out.set(a, l);

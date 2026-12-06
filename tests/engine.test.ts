@@ -290,3 +290,31 @@ describe('negativeTracks decaduto (PC)', () => {
     expect(neg.some((t) => t.artist === 'Var')).toBe(true);
   });
 });
+
+describe('artisti placeholder — mai nel profilo gusti', () => {
+  it('recordListen completo su Sconosciuto: evento registrato, gusto zero', () => {
+    engine.recordListen({ artist: 'Sconosciuto', title: 'Brano Senza Autore', videoId: 'ph1', playedS: 230, durationS: 250 }, 31);
+    // l'evento resta — è storia d'ascolto vera
+    expect((db.prepare("SELECT type FROM events WHERE video_id='ph1'").get() as { type: string }).type).toBe('complete');
+    // ma il peso non si insegna
+    expect(db.prepare("SELECT 1 FROM taste_profile WHERE user_id=31 AND value='sconosciuto'").get()).toBeUndefined();
+  });
+  it('recordEvent like/play su Importato e Unknown Artist: niente peso artista', async () => {
+    library.recordEvent(null, 'Importato', 'like', { title: 'T', videoId: 'ph2' }, 32);
+    library.recordEvent(null, 'Unknown Artist', 'play', { title: 'T', videoId: 'ph3' }, 32);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(db.prepare("SELECT 1 FROM taste_profile WHERE user_id=32 AND kind='artist'").get()).toBeUndefined();
+  });
+  it('co-occorrenza: le coppie col placeholder non si insegnano', async () => {
+    library.recordEvent(null, 'Sconosciuto', 'play', { title: 'X', videoId: 'ph4' }, 33);
+    await new Promise((r) => setTimeout(r, 30));
+    library.recordEvent(null, 'Artista Reale', 'play', { title: 'Y', videoId: 'ph5' }, 33);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(db.prepare("SELECT 1 FROM artist_cooc WHERE user_id=33").get()).toBeUndefined();
+    // e anche nell'altro verso (reale → placeholder)
+    library.recordEvent(null, 'Sconosciuto', 'play', { title: 'X2', videoId: 'ph6' }, 33);
+    await new Promise((r) => setTimeout(r, 60));
+    const rows = db.prepare("SELECT a, b FROM artist_cooc WHERE user_id=33").all();
+    expect(rows.length).toBe(0);
+  });
+});

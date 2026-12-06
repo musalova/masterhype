@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { app } from 'electron';
 import { join } from 'path';
 import { mkdirSync, existsSync, unlinkSync } from 'fs';
+import { PLACEHOLDER_ARTISTS } from '../shared/taste';
 
 let db: DatabaseSync;
 
@@ -102,6 +103,22 @@ const MIGRATIONS: (() => void)[] = [
       db.exec('ALTER TABLE events ADD COLUMN eid TEXT');
     }
     db.exec('CREATE INDEX IF NOT EXISTS idx_events_eid ON events(user_id, eid) WHERE eid IS NOT NULL');
+  },
+  // 3 — bonifica artisti placeholder: 'Sconosciuto'/'Importato'/'Unknown
+  // Artist'… non sono entità reali ma il ripiego di metadati mancanti. Il
+  // motore li escludeva già dai suggerimenti come candidati, però continuava
+  // a IMPARARLI: peso gigante in cima ad "Artisti che ami" e co-occorrenze
+  // fantasma verso ogni artista ascoltato in sessione. Da questo passo il
+  // gusto non si insegna più (shared/taste.isPlaceholderArtist — il filtro
+  // vive nel codice) e qui si cancella l'esistente. GLI EVENTI RESTANO:
+  // sono storia d'ascolto vera (statistiche), solo l'attribuzione di gusto
+  // era sbagliata. Le chiavi taste sono trim-lowercase, quelle cooc norm —
+  // per questi valori ASCII le due forme coincidono.
+  () => {
+    const db = getDb();
+    const ph = [...PLACEHOLDER_ARTISTS].map((v) => `'${v}'`).join(',');
+    db.exec(`DELETE FROM taste_profile WHERE kind='artist' AND value IN (${ph})`);
+    db.exec(`DELETE FROM artist_cooc WHERE a IN (${ph}) OR b IN (${ph})`);
   },
 ];
 

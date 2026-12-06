@@ -83,3 +83,18 @@ describe('pesi dei segnali — tabella unica PC/telefono', () => {
     expect(listenClass(612, 720)).toBe('complete');                   // 85% esatto
   });
 });
+
+describe('isPlaceholderArtist — non-artisti che il gusto non deve imparare', () => {
+  it('riconosce i ripieghi di metadati mancanti in tutte le forme', async () => {
+    const { isPlaceholderArtist } = await import('../src/shared/taste');
+    for (const a of ['Sconosciuto', 'sconosciuto', 'SCONOSCIUTO', 'Importato', 'Unknown', 'Unknown Artist',
+      'Artista Sconosciuto', 'imported', 'Various', 'Various Artists', 'Artisti Vari'])
+      expect(isPlaceholderArtist(a)).toBe(true);
+    // artisti veri MAI scambiati per placeholder (niente falsi positivi)
+    for (const a of ['Vasco Rossi', 'Unknown Mortal Orchestra', 'The The', 'Various Cruelties', 'X', 'A'])
+      expect(isPlaceholderArtist(a)).toBe(false);
+    expect(isPlaceholderArtist('')).toBe(false); // il vuoto è già filtrato a monte, ma non è "placeholder"
+    expect(isPlaceholderArtist(null)).toBe(false);
+    expect(isPlaceholderArtist(undefined)).toBe(false);
+  });
+});

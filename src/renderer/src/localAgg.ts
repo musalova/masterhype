@@ -1,7 +1,7 @@
 import {
   decayedWeight, signalWeight, listenTasteWeight, listenClass, trackBaseKey,
   normText, AFFINITY_WEIGHT, AFFINITY_HALF_LIFE_DAYS, TAG_SPILL, annulPlaysForSkips,
-  negCountStep, negCountAt,
+  negCountStep, negCountAt, isPlaceholderArtist,
 } from '../../shared/taste';
 import { myUserId } from './remote';
 import { spillGenreOf } from './spillGenres';
@@ -81,6 +81,16 @@ export function loadAgg(): LocalAgg {
     const j = JSON.parse(localStorage.getItem(k) ?? 'null') as Partial<LocalAgg> | null;
     if (j?.v === 1) agg = { ...empty(), ...j, v: 1 };
   } catch { /* corrotto: si riparte da zero, la coda live supplisce */ }
+  // Bonifica placeholder compattati prima del filtro (il telefono è il device
+  // primario: mesi di standalone possono aver piegato 'sconosciuto' anche
+  // grosso). Stessa migrazione del passo 3 lato PC — qui in lettura perché il
+  // file non passa da MIGRATIONS. Le co-occorrenze col placeholder muoiono
+  // con lui; il salvataggio è demandato alla prossima compattazione/prune.
+  for (const key of Object.keys(agg.artists)) if (isPlaceholderArtist(key)) delete agg.artists[key];
+  for (const key of Object.keys(agg.cooc)) {
+    const [a, b] = key.split('|');
+    if (isPlaceholderArtist(a) || isPlaceholderArtist(b)) delete agg.cooc[key];
+  }
   mem = { key: k, agg };
   return agg;
 }
@@ -171,7 +181,10 @@ function prune(agg: LocalAgg): void {
 // trim-lowercase, spill TAG_SPILL su massimo 3 tag del genere noto.
 function pushTaste(agg: LocalAgg, artist: string | undefined, ts: number, delta: number): void {
   const a = artist?.trim().toLowerCase();
-  if (!a || a.startsWith('[object') || !delta) return;
+  // Placeholder ('sconosciuto', 'importato'…): parità col PC — l'evento resta
+  // storia, il gusto no. Un non-artista in cima al profilo non serve a nulla:
+  // i suggerimenti lo escludono comunque come candidato.
+  if (!a || a.startsWith('[object') || !delta || isPlaceholderArtist(artist)) return;
   if (ts <= agg.resetAt) return; // morto dal reset: non risorge
   const e = agg.artists[a] ?? { w: 0, t: 0 };
   tasteStep(e, ts, delta);
@@ -254,8 +267,11 @@ export function compactEvents(items: AggEv[]): void {
         agg.ctx[ck] = ce;
         // Co-ascolti: play consecutivi di artisti diversi entro 30 minuti —
         // la regola del PC sul log (qui dentro la fetta; i bordi perdono al
-        // più una coppia per fetta, irrilevante su scala di mesi).
-        if (prevPlay && prevPlay.a !== a && ts - prevPlay.ts <= 30 * 60_000) {
+        // più una coppia per fetta, irrilevante su scala di mesi). Coppie col
+        // placeholder: escluse come in engine.enrichEvent — la catena perde
+        // la coppia ma non insegna legami verso un non-artista.
+        if (prevPlay && prevPlay.a !== a && ts - prevPlay.ts <= 30 * 60_000
+          && !isPlaceholderArtist(e.artist) && !isPlaceholderArtist(prevPlay.a)) {
           const pair = [prevPlay.a, a].sort().join('|');
           const pe = agg.cooc[pair] ?? { n: 0, t: 0 };
           countStep(pe, ts, COOC_HALF_LIFE_DAYS);
