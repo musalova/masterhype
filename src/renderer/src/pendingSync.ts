@@ -517,7 +517,11 @@ export async function drainPending(): Promise<DrainResult> {
       add(await drainOne<PendingPlOp>(K_PL(), samePlOp, applyPlOp, invalidPlOp));
     }
 
-    if (resetTs > 0) await tasteSignals((x) => isPreReset(x));
+    // Passata post-reset SOLO a reset davvero consegnato: se l'op è ancora
+    // in coda (drain fallito a metà), mandare ora i segnali posteriori li
+    // esporrebbe al reset quando finalmente arriverà — cancellati pur essendo
+    // successivi. Restano in coda e partono al prossimo drain.
+    if (resetTs > 0 && !pendingTasteResetTs()) await tasteSignals((x) => isPreReset(x));
 
     add(await drainOne<PendingDl>(K_DL(),
       (a, b) => a.t.videoId === b.t.videoId,

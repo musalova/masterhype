@@ -1,4 +1,7 @@
 {
+  "0.5.34": [
+    "Corretto un caso raro: se azzeri i gusti mentre sei senza PC e la sincronizzazione si interrompe a metà, i tuoi ascolti successivi non rischiano più di essere cancellati per errore"
+  ],
   "0.5.33": [
     "Corretto: su un dispositivo con più profili, le statistiche offline non si mescolano più tra un profilo e l'altro",
     "Le tendenze si aprono più velocemente"
