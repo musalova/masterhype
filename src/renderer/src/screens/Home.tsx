@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Radio, Plus, Zap, AudioLines, ListMusic, Settings as SettingsIcon, Search, User, Check, Loader2 } from 'lucide-react';
+import { Sparkles, Disc3, TrendingUp, Music2, Flame, Play, Wand2, ArrowRight, Radio, Plus, Zap, AudioLines, ListMusic, Settings as SettingsIcon, Search, User, Check, Loader2, Clock } from 'lucide-react';
 import { useApp } from '../store';
 import { api, isRemote } from '../api';
 import { isOnline, resyncWhen, pcGone, isStandalone, myUserId } from '../remote';
@@ -198,9 +198,11 @@ export default function Home() {
   const charts = homeCache?.charts ?? [];
   const [loading, setLoading] = useState(!homeCache);
   const [showStats, setShowStats] = useState(false);
+  const [weekMin, setWeekMin] = useState<number>();
 
   const load = async (force = false) => {
     void api().library.stats().then(setStats).catch(() => {});
+    void api().library.listenStats(7).then((w) => setWeekMin(w.minutes)).catch(() => {});
     if (!force && homeCache && Date.now() - homeCache.at < CACHE_TTL) {
       // Cache fresca ma shelf "Per te" vuota (tipico: ultima visita a PC
       // spento): il motore locale la riempie comunque — prima restava vuota
@@ -423,6 +425,12 @@ export default function Home() {
                 <span className="font-bold text-txt">{value}</span> {label}
               </div>
             ))}
+            {weekMin != null && weekMin > 0 && (
+              <span className="flex items-center gap-2 text-dim" title="Minuti ascoltati davvero negli ultimi 7 giorni">
+                <Clock size={14} className="text-accent2" />
+                <span className="font-bold text-txt">{weekMin >= 60 ? `${Math.floor(weekMin / 60)}h${weekMin % 60 ? ` ${Math.round(weekMin % 60)}m` : ''}` : `${weekMin} min`}</span> questa settimana
+              </span>
+            )}
             <span className="text-xs text-accent flex items-center gap-1">Statistiche <ArrowRight size={12} /></span>
           </button>
         )}
