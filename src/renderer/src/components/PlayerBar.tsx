@@ -770,8 +770,26 @@ export default function PlayerBar() {
     next();
   };
 
+  // Swipe-up sulla mini-bar (touch): apre la vista brano — gesto simmetrico
+  // allo swipe-down che la chiude. Solo sw verticali netti e rapidi: tap e
+  // scrub orizzontali non scattano mai.
+  const swipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onBarTouchStart = (e: React.TouchEvent) => {
+    const t0 = e.touches[0];
+    swipeRef.current = { x: t0.clientX, y: t0.clientY, t: Date.now() };
+  };
+  const onBarTouchEnd = (e: React.TouchEvent) => {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    if (!s || !cur) return;
+    const t0 = e.changedTouches[0];
+    const dy = t0.clientY - s.y, dx = t0.clientX - s.x;
+    if (dy < -55 && Math.abs(dx) < 45 && Date.now() - s.t < 600) setNpOpen(true);
+  };
+
   return (
-    <div className={`player-bar ${npOpen ? 'hidden' : 'flex'} h-20 items-center gap-4 px-4 shrink-0 relative
+    <div onTouchStart={onBarTouchStart} onTouchEnd={onBarTouchEnd}
+      className={`player-bar ${npOpen ? 'hidden' : 'flex'} h-20 items-center gap-4 px-4 shrink-0 relative
       max-md:h-[64px] max-md:px-2 max-md:gap-2 max-md:mb-[60px]
       before:absolute before:top-0 before:left-0 before:right-0 before:h-px
       before:bg-gradient-to-r before:from-transparent before:via-accent/40 before:to-transparent`}>

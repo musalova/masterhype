@@ -133,6 +133,34 @@ try {
   await sleep(800);
   const npGone = await ev(`![...document.querySelectorAll('div')].some((el) => typeof el.className === 'string' && el.className.includes('z-[80]'))`);
   check('nowplaying: swipe-down chiude la vista', npGone);
+  // ---- TEST 4: swipe-up sulla mini-bar riapre la vista brano ----
+  await sleep(400);
+  const barPos = await ev(`(() => { const r = document.querySelector('.player-bar').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await touch('touchStart', barPos.x, barPos.y);
+  for (let i = 1; i <= 6; i++) { await touch('touchMove', barPos.x, barPos.y - i * 20); await sleep(25); }
+  await touch('touchEnd', barPos.x, barPos.y - 120);
+  await sleep(800);
+  check('nowplaying: swipe-up sulla mini-bar riapre la vista', await ev(`[...document.querySelectorAll('div')].some((el) => typeof el.className === 'string' && el.className.includes('z-[80]'))`));
+  // richiudo per i test successivi
+  await ev(`[...document.querySelectorAll('button')].find(b => b.title === 'Chiudi (Esc)')?.click()`);
+  await sleep(500);
+
+  // ---- TEST 5: stats su mobile — inset combacia col reale stack player+nav ----
+  await ev(`window.__app.getState().nav('home')`);
+  await sleep(700);
+  await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Statistiche'))?.click()`);
+  await sleep(900);
+  const mStats = await ev(`(() => {
+    const overlay = [...document.querySelectorAll('div')].find((e) => typeof e.className === 'string' && e.className.includes('z-50') && e.className.includes('overflow-y-auto'));
+    const bar = document.querySelector('.player-bar');
+    if (!overlay || !bar) return null;
+    const o = overlay.getBoundingClientRect(), b = bar.getBoundingClientRect();
+    return { gap: Math.round(b.top - o.bottom), overlap: o.bottom > b.top + 2 };
+  })()`);
+  check('stats mobile: player visibile, gap ragionevole (<=8px)', mStats && !mStats.overlap && mStats.gap >= -2 && mStats.gap <= 8, JSON.stringify(mStats));
+  await shot('deepux-stats-mobile');
+  await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Indietro'))?.click()`);
+
   check('nessuna eccezione renderer', errors.length === 0, errors.slice(0, 2).join('|'));
   console.log(`Screenshots: ${output}`);
 } finally {
