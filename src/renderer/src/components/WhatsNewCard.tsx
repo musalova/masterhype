@@ -47,7 +47,7 @@ export default function WhatsNewCard() {
               <Sparkles size={17} />
             </span>
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-bold">Novità di MasterHype {ver}</div>
+              <div className="text-sm font-bold">Novità di OPLAY {ver}</div>
               <ul className="text-[11px] text-dim leading-snug mt-1.5 space-y-1">
                 {notes.map((n, i) => (
                   <li key={i} className="flex gap-1.5">

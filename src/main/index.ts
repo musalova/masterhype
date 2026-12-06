@@ -54,7 +54,7 @@ function createTray(): void {
     : join(__dirname, '../../resources/icon.png');
   const img = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('MasterHype');
+  tray.setToolTip('OPLAY');
   tray.on('click', () => { if (win) { win.show(); win.focus(); } });
   rebuildTrayMenu();
 }
@@ -62,7 +62,7 @@ function createTray(): void {
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const np = nowPlaying.title ? `${nowPlaying.title} — ${nowPlaying.artist}${nowPlaying.remote ? ' (telefono)' : ''}` : 'Nessuna traccia';
-  tray.setToolTip(nowPlaying.title ? `MasterHype · ${np}` : 'MasterHype');
+  tray.setToolTip(nowPlaying.title ? `OPLAY · ${np}` : 'OPLAY');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: np, enabled: false },
     { type: 'separator' },
@@ -70,7 +70,7 @@ function rebuildTrayMenu(): void {
     { label: 'Successivo', click: () => send(IPC.mediaKey, 'next') },
     { label: 'Precedente', click: () => send(IPC.mediaKey, 'prev') },
     { type: 'separator' },
-    { label: 'Mostra MasterHype', click: () => { if (win) { win.show(); win.focus(); } } },
+    { label: 'Mostra OPLAY', click: () => { if (win) { win.show(); win.focus(); } } },
     ...(appUpdateState().phase === 'ready'
       ? [{ label: `Riavvia e aggiorna a ${appUpdateState().version ?? 'nuova versione'}`, click: () => { try { installAppUpdate(); } catch (e) { dialog.showErrorBox('Aggiornamento', e instanceof Error ? e.message : String(e)); } } }]
       : []),
@@ -85,7 +85,7 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#0b0b0f',
-    title: 'MasterHype',
+    title: 'OPLAY',
     icon: app.isPackaged
       ? join(process.resourcesPath, 'icon.png')
       : join(__dirname, '../../resources/icon.png'),

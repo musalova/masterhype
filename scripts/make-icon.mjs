@@ -1,4 +1,4 @@
-// Genera TUTTI gli asset icona MasterHype dal logo sorgente (logo/masterhype.svg):
+// Genera TUTTI gli asset icona OPLAY dal logo sorgente (logo/oplay.svg):
 //   build/icon.ico                         — multi-size PNG-embedded (Windows Vista+)
 //   resources/icon.png                     — 256px (tray + icona finestra Electron)
 //   src/renderer/public/icon-{192,512}.png — PWA/manifest (+ favicon via index.html)
@@ -16,7 +16,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = join(root, 'logo', 'masterhype.svg');
+const SRC = join(root, 'logo', 'oplay.svg');
 
 // Sorgente 2048x2048: vinile neon centrato in (1024,1024), r disco 772.
 // Crop condivisi con make-installer-art.mjs e tests/brand-assets.test.ts — fonte unica,

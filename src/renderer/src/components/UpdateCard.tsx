@@ -71,12 +71,12 @@ function PhoneUpdateCard() {
             </span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-bold">
-                {u.phase === 'ready' ? 'Aggiornamento pronto' : u.phase === 'error' ? 'Aggiornamento fallito' : `MasterHype ${u.info?.versionName ?? ''} disponibile`}
+                {u.phase === 'ready' ? 'Aggiornamento pronto' : u.phase === 'error' ? 'Aggiornamento fallito' : `OPLAY ${u.info?.versionName ?? ''} disponibile`}
               </div>
               <div className="text-[11px] text-dim leading-snug mt-0.5">
                 {u.phase === 'available' && (u.info?.required
                   ? `Aggiornamento necessario (build ${u.info.versionCode}) — questa versione è troppo vecchia per continuare.`
-                  : `Nuova versione (build ${u.info?.versionCode}) — scarica e installa in un tocco${u.info?.source === 'pc' ? ' dal tuo PC' : u.info?.source === 'lan' ? ' da un PC MasterHype in Wi-Fi' : ''}.`)}
+                  : `Nuova versione (build ${u.info?.versionCode}) — scarica e installa in un tocco${u.info?.source === 'pc' ? ' dal tuo PC' : u.info?.source === 'lan' ? ' da un PC OPLAY in Wi-Fi' : ''}.`)}
                 {u.phase === 'downloading' && 'Scaricamento in corso…'}
                 {u.phase === 'ready' && 'File verificato. Android chiederà conferma e riavvierà l’app — preferenze, download e playlist restano intatti.'}
                 {u.phase === 'error' && (u.msg ?? 'Errore sconosciuto')}

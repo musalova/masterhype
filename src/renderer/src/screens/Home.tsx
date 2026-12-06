@@ -468,7 +468,7 @@ export default function Home() {
           {loading && sugg.length === 0 ? <SkeletonCards n={6} /> : sugg.length === 0 ? (
             <Empty icon={<Sparkles size={32} />}
               title={library.length ? 'Sto imparando i tuoi gusti…' : 'Nessun suggerimento ancora'}
-              sub="Ascolta e metti like: MasterHype impara e ti propone brani coerenti." />
+              sub="Ascolta e metti like: OPLAY impara e ti propone brani coerenti." />
           ) : (
             // L'hero in vetrina esce dalla shelf: lo stesso brano non deve
             // apparire due volte nella stessa schermata (coda = lista visibile).

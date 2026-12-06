@@ -1,7 +1,7 @@
-// Genera le bitmap NSIS brandizzate MasterHype:
+// Genera le bitmap NSIS brandizzate OPLAY:
 //   build/installerSidebar.bmp  164x314 (colonna sinistra wizard)
 //   build/installerHeader.bmp   150x57  (header wizard)
-// Sfondo SVG rasterizzato via sharp + logo raster (logo/masterhype.svg) con angoli
+// Sfondo SVG rasterizzato via sharp + logo raster (logo/oplay.svg) con angoli
 // arrotondati -> RGBA raw -> BMP 24-bit manuale (sharp non scrive BMP).
 // Uso: node scripts/make-installer-art.mjs
 
@@ -11,7 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = join(root, 'logo', 'masterhype.svg');
+const SRC = join(root, 'logo', 'oplay.svg');
 // Crop condiviso: fonte unica in scripts/icon-crop.json (vedi make-icon.mjs)
 const TILE = JSON.parse(readFileSync(join(root, 'scripts', 'icon-crop.json'), 'utf8')).tile;
 
@@ -84,7 +84,7 @@ const sidebarSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="164" height="
     <circle cx="159" cy="320" r="106" opacity=".1"/><circle cx="159" cy="320" r="128" opacity=".07"/>
   </g>
   <!-- logo raster composto da sharp (76x76 a x44,y40) -->
-  <text x="22" y="139" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" letter-spacing="-.7" fill="#f2f6f5">Master<tspan fill="#79e2cb">Hype</tspan></text>
+  <text x="22" y="139" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="-.4" fill="#f2f6f5">O<tspan fill="#2dd4bf">PLAY</tspan></text>
   <text x="22" y="164" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#f2f6f5">Musica,</text>
   <text x="22" y="181" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#f2f6f5">a modo tuo.</text>
   <text x="22" y="210" font-family="Segoe UI, Arial, sans-serif" font-size="8" fill="#a5b7b7">Scopri. Ascolta. Porta con te.</text>
@@ -109,7 +109,7 @@ const headerSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="5
   <circle cx="148" cy="6" r="47" fill="none" stroke="#79e2cb" stroke-opacity=".08"/>
   <!-- logo raster composto da sharp (40x40 a x55,y8) -->
   <text x="52" y="27" font-family="Segoe UI, Arial, sans-serif"
-    font-size="12" font-weight="600" letter-spacing="-.4" fill="#f2f6f5">Master<tspan fill="#79e2cb">Hype</tspan></text>
+    font-size="13" font-weight="700" letter-spacing="-.2" fill="#f2f6f5">O<tspan fill="#2dd4bf">PLAY</tspan></text>
   <text x="52" y="39" font-family="Segoe UI, Arial, sans-serif" font-size="6.5" fill="#a5b7b7">Musica, a modo tuo.</text>
 </svg>`;
 

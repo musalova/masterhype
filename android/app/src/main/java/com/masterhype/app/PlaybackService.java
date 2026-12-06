@@ -89,7 +89,7 @@ public class PlaybackService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        session = new MediaSession(this, "MasterHype");
+        session = new MediaSession(this, "OPLAY");
         // Tasti multimediali hardware/BT: il framework li recapita alla sessione
         // attiva; il callback li inoltra alla WebView come azioni.
         session.setCallback(new MediaSession.Callback() {
@@ -208,7 +208,7 @@ public class PlaybackService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title.isEmpty() ? "MasterHype" : title)
+            .setContentTitle(title.isEmpty() ? "OPLAY" : title)
             .setContentText(artist)
             .setContentIntent(tap)
             .setOngoing(playing)                    // in play non si swipa via; in pausa sì

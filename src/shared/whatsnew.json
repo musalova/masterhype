@@ -1,4 +1,8 @@
 {
+  "0.5.37": [
+    "L'app cambia volto e diventa OPLAY: nuovo nome, nuovo simbolo neon e nuova schermata di avvio",
+    "Su Android l'icona si adatta automaticamente al tema del telefono e anche la notifica del player mostra il nuovo simbolo"
+  ],
   "0.5.36": [
     "Corretto: una playlist creata e poi eliminata mentre sei senza PC non lascia più lavoro inutile in coda — la sincronizzazione al ritorno è più veloce e pulita"
   ],

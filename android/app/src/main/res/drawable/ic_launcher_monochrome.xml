@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Simbolo OPLAY centrato nella safe zone (66% = ~71dp), scala 108/2048 con disco 0.72 -->
+    <path
+        android:pathData="M 71.68 66.85 A 21.84 21.84 0 1 1 71.68 41.15"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 48.75 45.34 L 48.75 62.66 Q 48.75 64.48 50.35 63.49 L 64.48 54.84 Q 66.00 54.00 64.48 53.16 L 50.35 44.51 Q 48.75 43.52 48.75 45.34 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

@@ -47,7 +47,7 @@ public class AutoBrowseService extends MediaBrowserService {
     public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("mh_auto", MODE_PRIVATE);
-        session = new MediaSession(this, "MasterHypeAuto");
+        session = new MediaSession(this, "OPLAYAuto");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { MediaSessionPlugin.emit("play"); }
             @Override public void onPause() { MediaSessionPlugin.emit("pause"); }
@@ -87,7 +87,7 @@ public class AutoBrowseService extends MediaBrowserService {
             session.setMetadata(new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, s.optString("title"))
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, s.optString("artist"))
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("album", "MasterHype"))
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("album", "OPLAY"))
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, s.optLong("durationMs"))
                 .build());
             boolean playing = s.optBoolean("playing");

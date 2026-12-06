@@ -7,7 +7,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // Poi gira tutto via HTTP verso il server LAN del PC (stesso DB e gusti).
 const config: CapacitorConfig = {
   appId: 'com.masterhype.app',
-  appName: 'MasterHype',
+  appName: 'OPLAY',
   webDir: 'out/renderer',
   server: {
     // Il PC serve http:// su LAN: WebView deve accettare cleartext

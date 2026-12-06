@@ -221,7 +221,7 @@ export default function Sidebar() {
       <div className="sidebar-brand flex items-center gap-2.5 max-md:hidden">
         <Logo size={38} />
         <div>
-          <span className="font-semibold text-[17px] tracking-[-0.05em]">Master<span className="text-accent">Hype</span></span>
+          <span className="font-bold text-[18px] tracking-[-0.03em]">O<span className="text-accent">PLAY</span></span>
           <div className="text-[9px] text-dim tracking-[0.16em] uppercase mt-0.5">Musica, a modo tuo.</div>
         </div>
       </div>

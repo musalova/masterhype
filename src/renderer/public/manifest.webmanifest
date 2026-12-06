@@ -1,6 +1,6 @@
 {
-  "name": "MasterHype",
-  "short_name": "MasterHype",
+  "name": "OPLAY",
+  "short_name": "OPLAY",
   "description": "Musica, a modo tuo. Ascolta, scopri e porta la tua collezione su PC, telefono e CD.",
   "start_url": "./index.html",
   "scope": "./",

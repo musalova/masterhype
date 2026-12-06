@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 2048 2048">
+  <defs>
+    <!-- Superficie: nero profondo con atmosfera teal -->
+    <radialGradient id="surface" cx=".38" cy=".28" r="1.05">
+      <stop stop-color="#15282c"/>
+      <stop offset=".46" stop-color="#0d1417"/>
+      <stop offset="1" stop-color="#090e10"/>
+    </radialGradient>
+    <!-- Orbe ambientali dell'app: teal alto-destra, arancio basso-sinistra -->
+    <radialGradient id="orbTeal" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#2dd4bf" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbWarm" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#ff9e3d" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#ff9e3d" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Base disco sottile -->
+    <radialGradient id="disc" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#141e22"/>
+      <stop offset=".68" stop-color="#0c1215"/>
+      <stop offset="1" stop-color="#090e10"/>
+    </radialGradient>
+    <!-- Gradiente firma sunset: mint → teal → crema → arancio -->
+    <linearGradient id="neon" x1=".08" y1=".15" x2=".92" y2=".85">
+      <stop stop-color="#7cf3dc"/>
+      <stop offset=".36" stop-color="#2dd4bf"/>
+      <stop offset=".68" stop-color="#ffd28f"/>
+      <stop offset="1" stop-color="#ff9e3d"/>
+    </linearGradient>
+    <!-- Gradiente triangolo Play: leggermente più luminoso per massimo contrasto a piccole dimensioni -->
+    <linearGradient id="playGrad" x1=".1" y1=".1" x2=".95" y2=".9">
+      <stop stop-color="#a7f8e8"/>
+      <stop offset=".42" stop-color="#2dd4bf"/>
+      <stop offset=".74" stop-color="#ffd28f"/>
+      <stop offset="1" stop-color="#ff9e3d"/>
+    </linearGradient>
+    <!-- Bordo esterno discreto -->
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7cf3dc" stop-opacity=".42"/>
+      <stop offset=".5" stop-color="#2dd4bf" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#ff9e3d" stop-opacity=".38"/>
+    </linearGradient>
+
+    <filter id="blurWide" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="44"/>
+    </filter>
+    <filter id="blurTight" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+
+    <!-- Arco "O" aperto a destra (tra -36° e +36°) -->
+    <path id="oArc" d="M 1489.2 1362.0 A 575 575 0 1 1 1489.2 686.0" fill="none" stroke-linecap="round"/>
+    <!-- Triangolo "PLAY" con angoli arrotondati, centrato otticamente -->
+    <path id="playTri" d="M 886 796 L 886 1252 Q 886 1300 928 1274 L 1300 1046 Q 1340 1024 1300 1002 L 928 774 Q 886 748 886 796 Z"/>
+  </defs>
+
+  <!-- Fondo tile -->
+  <rect width="2048" height="2048" fill="url(#surface)"/>
+  <ellipse cx="1690" cy="330" rx="820" ry="700" fill="url(#orbTeal)"/>
+  <ellipse cx="300" cy="1760" rx="780" ry="640" fill="url(#orbWarm)"/>
+
+  <!-- Disco di base con solchi essenziali (leggibili senza impastare) -->
+  <circle cx="1024" cy="1024" r="760" fill="url(#disc)"/>
+  <circle cx="1024" cy="1024" r="760" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  <circle cx="1024" cy="1024" r="685" fill="none" stroke="#cfe4dd" stroke-opacity=".07" stroke-width="2.5"/>
+  <circle cx="1024" cy="1024" r="465" fill="none" stroke="#cfe4dd" stroke-opacity=".06" stroke-width="2"/>
+
+  <!-- Arco secondario orbitale (movimento) -->
+  <path d="M 520 440 A 740 740 0 0 1 1390 380" fill="none" stroke="#7cf3dc" stroke-opacity=".22" stroke-width="10" stroke-linecap="round"/>
+  <path d="M 1528 1608 A 740 740 0 0 1 658 1668" fill="none" stroke="#ff9e3d" stroke-opacity=".18" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Alone neon dell'anello "O" -->
+  <use href="#oArc" stroke="url(#neon)" stroke-width="126" opacity=".38" filter="url(#blurWide)"/>
+  <use href="#oArc" stroke="url(#neon)" stroke-width="120" opacity=".82" filter="url(#blurTight)"/>
+  <!-- Corpo dell'anello "O" -->
+  <use href="#oArc" stroke="url(#neon)" stroke-width="116"/>
+  <!-- Filamento luminoso interno -->
+  <use href="#oArc" stroke="#ffffff" stroke-opacity=".30" stroke-width="30"/>
+
+  <!-- Alone neon del simbolo PLAY -->
+  <use href="#playTri" fill="url(#playGrad)" opacity=".32" filter="url(#blurWide)"/>
+  <use href="#playTri" fill="url(#playGrad)" opacity=".75" filter="url(#blurTight)"/>
+  <!-- Corpo PLAY -->
+  <use href="#playTri" fill="url(#playGrad)"/>
+  <!-- Nucleo luminoso interno per contrasto -->
+  <use href="#playTri" fill="#ffffff" fill-opacity=".14"/>
+</svg>

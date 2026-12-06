@@ -132,7 +132,7 @@ export default function CdBuilder() {
     setBurning({ jobId: '', phase: 'prepare', percent: 0 });
     phaseRef.current = 'prepare';
     try {
-      await api().burn.start(kind, driveId, cdQueue, name || 'MasterHype');
+      await api().burn.start(kind, driveId, cdQueue, name || 'OPLAY');
       toast(kind === 'audio' ? 'Audio CD masterizzato!' : 'CD MP3 masterizzato!', 'ok');
       setBurning(null);
     } catch (e) {

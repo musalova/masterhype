@@ -348,7 +348,7 @@ function DesktopUpdateCard({ s, save }: { s: Settings; save: (p: Partial<Setting
       <div className="py-3 text-xs font-bold text-dim uppercase tracking-wider border-b border-line/50 flex items-center gap-1.5">
         <ArrowUpCircle size={13} /> Aggiornamenti
       </div>
-      <Row label={`MasterHype ${u.current || info?.version || ''}`} sub={sub}>
+      <Row label={`OPLAY ${u.current || info?.version || ''}`} sub={sub}>
         {u.phase === 'ready' ? (
           <button onClick={() => { void api().app.updateInstall().catch((e: unknown) => toast(`Aggiornamento non avviato: ${e instanceof Error ? e.message : e}`, 'err')); }}
             className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white font-bold hover:opacity-90 flex items-center gap-1.5">
@@ -422,7 +422,7 @@ function DataCard({ onImported }: { onImported?: () => void }) {
     if (!remote) { void applyImport(); return; }
     void pickFiles('.json,application/json').then(async (f) => {
       if (!f[0]) return;
-      try { await applyImport(await readJsonFile(f[0])); } catch { toast('Il file scelto non è un backup MasterHype', 'err'); }
+      try { await applyImport(await readJsonFile(f[0])); } catch { toast('Il file scelto non è un backup OPLAY', 'err'); }
     });
   };
   const doAudio = () => {
@@ -593,7 +593,7 @@ function PhoneRemoteSection() {
   return (
     <>
     {hasRemoteConf() ? (
-    <Row label="Questo dispositivo" sub={`Collegato a ${remoteBase()}${pcVer ? ` · PC con MasterHype ${pcVer}` : ''}${remoteViaTailscale() ? ' · via Tailscale — funziona anche fuori casa, traffico cifrato' : ''}${isOnline() ? '' : ` · ${pcGone()}`}`}>
+    <Row label="Questo dispositivo" sub={`Collegato a ${remoteBase()}${pcVer ? ` · PC con OPLAY ${pcVer}` : ''}${remoteViaTailscale() ? ' · via Tailscale — funziona anche fuori casa, traffico cifrato' : ''}${isOnline() ? '' : ` · ${pcGone()}`}`}>
       <button onClick={() => { clearRemoteConf(); location.reload(); }}
         className="text-xs px-3 py-1.5 rounded-lg bg-panel2 hover:bg-line text-red-300">Scollega</button>
     </Row>
@@ -866,7 +866,7 @@ export default function Settings() {
           <Toggle v={s.autoUpdateTools} onChange={(v) => save({ autoUpdateTools: v })} />
         </Row>
         {!isRemote() && (
-          <Row label="Avvia con Windows" sub="Il telefono trova sempre il PC: MasterHype parte da solo all'accensione">
+          <Row label="Avvia con Windows" sub="Il telefono trova sempre il PC: OPLAY parte da solo all'accensione">
             <Toggle v={s.autostart !== false} onChange={(v) => save({ autostart: v })} />
           </Row>
         )}
@@ -884,7 +884,7 @@ export default function Settings() {
         {isRemote() ? (
           <PhoneRemoteSection />
         ) : (
-          <Row label="MasterHype Remote" sub="Usa l'app da telefono/tablet sulla stessa rete Wi-Fi — gusti e preferenze condivisi col PC">
+          <Row label="OPLAY Remote" sub="Usa l'app da telefono/tablet sulla stessa rete Wi-Fi — gusti e preferenze condivisi col PC">
             <Toggle v={s.remoteEnabled} onChange={async (v) => { await save({ remoteEnabled: v }); loadRemote(); }} />
           </Row>
         )}
@@ -1108,7 +1108,7 @@ export default function Settings() {
 
       <div className="text-[11px] text-dim leading-relaxed">
         <SetIcon size={12} className="inline mr-1" />
-        MasterHype scarica audio da YouTube Music per uso personale e masterizza su CD-R. Le API opzionali
+        OPLAY scarica audio da YouTube Music per uso personale e masterizza su CD-R. Le API opzionali
         (Last.fm, Spotify) servono solo per i suggerimenti e restano sul tuo PC.
       </div>
       </div>

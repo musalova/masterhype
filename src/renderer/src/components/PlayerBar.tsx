@@ -453,7 +453,7 @@ export default function PlayerBar() {
       } catch { /* stato incoerente durante un cambio sorgente: il prossimo push lo corregge */ }
     }
     pushMediaSession({
-      title: c.title ?? '', artist: c.artist ?? '', album: lib.album || 'MasterHype',
+      title: c.title ?? '', artist: c.artist ?? '', album: lib.album || 'OPLAY',
       videoId: c.videoId,
       // L'artwork lo risolve il servizio nativo: solo URL http(s) ASSOLUTI
       // (gli '/__pc/…' relativi del SW sono convertiti in nativeMedia) o
@@ -539,7 +539,7 @@ export default function PlayerBar() {
       if (useApp.getState().player.current?.videoId !== vid) return;
       navigator.mediaSession.metadata = new MediaMetadata({
         title: cur.title ?? '', artist: cur.artist ?? '',
-        album: lib.album || 'MasterHype',
+        album: lib.album || 'OPLAY',
         artwork: art ? [{ src: art, sizes: '512x512', type: /^data:image\/png/.test(art) ? 'image/png' : 'image/jpeg' }] : [],
       });
     })();

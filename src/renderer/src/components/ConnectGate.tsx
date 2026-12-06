@@ -105,7 +105,7 @@ export default function ConnectGate() {
       if (!alive) return;
       if (typeof r === 'object') { void finishPair(awaiting.base, r.token, true); return; }
       if (r === 'down') {
-        setErr(`${awaiting.name} non risponde più — controlla che MasterHype sia aperto sul PC`);
+        setErr(`${awaiting.name} non risponde più — controlla che OPLAY sia aperto sul PC`);
         setAwaiting(null);
         return;
       }
@@ -133,12 +133,12 @@ export default function ConnectGate() {
       // senza toccare il codice condiviso (speso → già consumato; scaduto → 403).
       const pr = await requestPair(b, deviceLabel(), secret);
       if (typeof pr === 'object') { t = pr.token; devBound = true; }
-      else if (pr === 'down') { setBusy(false); setErr('PC non raggiungibile — controlla la Wi-Fi e che MasterHype sia aperto sul PC'); return; }
+      else if (pr === 'down') { setBusy(false); setErr('PC non raggiungibile — controlla la Wi-Fi e che OPLAY sia aperto sul PC'); return; }
       else {
         // 'closed': non è un codice monouso valido — forse è il codice condiviso
         const ok = await testConnection(b, secret);
         if (ok === 'auth') { setBusy(false); setErr('Codice non valido o già usato — rigenera il QR in Impostazioni → Telefono sul PC'); return; }
-        if (ok !== 'ok') { setBusy(false); setErr('PC non raggiungibile — controlla la Wi-Fi e che MasterHype sia aperto sul PC'); return; }
+        if (ok !== 'ok') { setBusy(false); setErr('PC non raggiungibile — controlla la Wi-Fi e che OPLAY sia aperto sul PC'); return; }
         // Codice admin: convertito SUBITO in device token — non resta sul telefono
         const up = await upgradeToDeviceToken(b, secret, deviceLabel());
         devBound = up !== secret;
@@ -173,7 +173,7 @@ export default function ConnectGate() {
     setErr('');
     const r = await requestPair(pc.base, deviceLabel());
     if (typeof r === 'object') { void finishPair(pc.base, r.token, true); return; }
-    if (r === 'down') { setErr(`${pc.name} non risponde — controlla che MasterHype sia aperto sul PC`); return; }
+    if (r === 'down') { setErr(`${pc.name} non risponde — controlla che OPLAY sia aperto sul PC`); return; }
     setAwaiting(pc);
   };
 
@@ -181,7 +181,7 @@ export default function ConnectGate() {
   // monouso) o ?token=… legacy (codice condiviso → upgrade immediato)
   const onQr = (text: string) => {
     const p = parsePairPayload(text);
-    if (!p || (!p.pair && !p.token)) { setErr('Codice non riconosciuto — inquadra il QR di MasterHype sul PC'); setScanning(false); return; }
+    if (!p || (!p.pair && !p.token)) { setErr('Codice non riconosciuto — inquadra il QR di OPLAY sul PC'); setScanning(false); return; }
     setScanning(false);
     void finishPair(p.base, (p.pair ?? p.token)!);
   };
@@ -349,7 +349,7 @@ export default function ConnectGate() {
                     {noPcYet && (
                       <div className="text-[11px] text-dim/80 leading-relaxed">
                         Nessun PC trovato — verifica che il telefono sia sulla stessa Wi-Fi e
-                        MasterHype aperto sul PC. Oppure usa il QR qui sotto.
+                        OPLAY aperto sul PC. Oppure usa il QR qui sotto.
                       </div>
                     )}
                   </div>
