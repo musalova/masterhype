@@ -56,9 +56,9 @@ describe('fallback offline — brani piaciuti', () => {
 describe('fallback offline — suggest', () => {
   it('propone i più ascoltati e i like', async () => {
     const library = [
-      lib({ id: 1, videoId: 'hot', playCount: 50 }),
-      lib({ id: 2, videoId: 'cold', playCount: 0 }),
-      lib({ id: 3, videoId: 'love', liked: true }),
+      lib({ id: 1, videoId: 'hot', title: 'Hot Song', playCount: 50 }),
+      lib({ id: 2, videoId: 'cold', title: 'Cold Song', playCount: 0 }),
+      lib({ id: 3, videoId: 'love', title: 'Love Song', liked: true }),
     ];
     // rete assente in test → upNext fallisce e restano le certezze locali
     const s = await offlineSuggest(library, [rl('ext')]);

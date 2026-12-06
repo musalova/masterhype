@@ -8,7 +8,7 @@ import TrackRow from '../components/TrackRow';
 import { CoverImg } from '../components/CoverImg';
 import { SectionTitle, Empty, LoadingState } from '../components/common';
 import type { Playlist, TrackRef, LibraryTrack } from '../../../shared/types';
-import { cachedAuto, cacheAuto, offlineAutoplaylist, cleanTags } from '../offlineRec';
+import { cacheAuto, offlineAutoplaylist, cleanTags, stationOfflineFresh } from '../offlineRec';
 import { pushBack } from '../backStack';
 import { displayTag } from '../../../shared/taste';
 
@@ -137,8 +137,9 @@ export default function Playlists() {
       // PC spento: ultima lista generata dal PC, poi approssimazione locale
       // da libreria/like cachate + ricerca diretta.
       const s = useApp.getState();
-      const tracks = (regen ? undefined : cachedAuto<TrackRef[]>(`pl:${id}`))
-        ?? await offlineAutoplaylist(id, s.library, s.remoteLikeList, prev).catch(() => []);
+      const tracks = regen
+        ? await offlineAutoplaylist(id, s.library, s.remoteLikeList, prev).catch(() => [])
+        : await stationOfflineFresh(`pl:${id}`, () => offlineAutoplaylist(id, s.library, s.remoteLikeList, prev));
       if (tracks?.length) {
         setAuto({ id, name, desc, tracks });
         toast(`${pcGone()} — lista approssimata dai dati locali`, 'info');

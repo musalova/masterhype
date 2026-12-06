@@ -2,7 +2,7 @@ import { STATIONS } from '../../shared/types';
 import type { AssistantRequest, AssistantResult, LibraryTrack, RemoteLike, SuggestedTrack, TrackRef, TrendItem } from '../../shared/types';
 import { myUserId, isStandalone } from './remote';
 import { localTaste, mergeTaste, localSkipKeys, trackBaseKey, localAffinity, localContextBoosts, localCooc, knownLibrary, localRecent } from './localData';
-import { normText, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, isPlaceholderArtist } from '../../shared/taste';
+import { normText, normTag, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, isPlaceholderArtist } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 import { spillGenreOf, gcGet, gcHas, gcSet } from './spillGenres';
 
@@ -28,6 +28,36 @@ export function cacheAuto(id: string, v: unknown): void {
     if (v == null || (Array.isArray(v) && !v.length)) return; // non avvelenare la cache con vuoti
     localStorage.setItem(CK(id), JSON.stringify({ at: Date.now(), v }));
   } catch {}
+}
+
+// Cache CON età: le decisioni di freschezza (scaletta di quando?) stanno al chiamante.
+export function cachedAutoFull<T>(id: string): { at: number; v: T } | null {
+  try {
+    const raw = localStorage.getItem(CK(id));
+    if (!raw) return null;
+    const j = JSON.parse(raw) as { at?: number; v?: T };
+    return j?.v != null ? { at: j.at ?? 0, v: j.v } : null;
+  } catch { return null; }
+}
+
+// Scaletta a PC spento con la freschezza percepita del PC. Sul PC ogni
+// apertura genera una scaletta NUOVA; il telefono invece serviva la copia
+// cachata di giorni prima ("sempre aggiornata" solo a parole). Ora: cache
+// solo se giovane — oltre la soglia si rigenera dalla rete del telefono, e
+// la copia vecchia resta l'ultima spiaggia se la generazione non dà niente.
+// Il risultato rigenerato si ri-cachea: riaprire subito non ripaga la rete.
+export async function stationOfflineFresh(
+  ck: string, gen: () => Promise<TrackRef[]>, maxAgeMs = 3 * 3600_000,
+): Promise<TrackRef[]> {
+  const c = cachedAutoFull<TrackRef[]>(ck);
+  const re = c ? refilterCached(c.v) : [];
+  if (c && re.length && Date.now() - c.at < maxAgeMs) return re;
+  const fresh = await gen().catch(() => null);
+  if (fresh?.length) {
+    cacheAuto(ck, fresh);
+    return fresh;
+  }
+  return re.length ? re : (fresh ?? []);
 }
 
 export function cachedTrends(): TrendItem[] | null {
@@ -69,7 +99,10 @@ const shuffle = <T,>(a: T[]): T[] => {
 const dedupe = (list: TrackRef[]): TrackRef[] => {
   const seen = new Set<string>();
   return list.filter((t) => {
-    const k = t.videoId ?? trackKey(t.artist, t.title);
+    // Chiave artista|titolo come sul PC: lo stesso brano da due upload/videoId
+    // diversi è UN candidato — prima la preferenza al videoId lo faceva entrare
+    // due volte in scaletta. Il videoId resta solo per le righe senza metadati.
+    const k = trackKey(t.artist, t.title) || t.videoId || '';
     if (!k || seen.has(k)) return false;
     seen.add(k); return true;
   });
@@ -91,6 +124,11 @@ export function likedTracks(library: LibraryTrack[], remoteLikes: RemoteLike[]):
 }
 
 const ownedVids = (library: LibraryTrack[]) => new Set(library.map((t) => t.videoId).filter(Boolean));
+// Possesso per TITOLO BASE come sul PC ("Song (Live)" posseduta copre "Song"):
+// il filtro per videoId lasciava passare lo stesso brano da un upload diverso —
+// il telefono riproponeva in scoperta ciò che hai già in libreria.
+const ownedBaseKeys = (library: LibraryTrack[]) =>
+  new Set(library.map((t) => trackBaseKey(t.artist, t.title)));
 
 // Cap condiviso dalla shelf offline: un artista non può occupare tutta la
 // proposta. Chiave normalizzata come sul PC ("Artista" e "ARTISTA" contano insieme).
@@ -141,12 +179,61 @@ function tasteSnapshot(): LocalTaste {
 const blockedLocal = (t: LocalTaste, artist: string): boolean =>
   t.blocked.some((b) => artistBlockedMatch(b, artist));
 
+// Pesi di genere/tag per lo scoring: la controparte telefono del 0.25×tag
+// del PC. Le righe 'genre' si imparano offline (spillover ID3/iTunes/MB), le
+// righe 'tag' arrivano dalla copia del PC — entrambe decadono con la stessa
+// formula del PC. I token del genere noto dell'artista (iTunes/MB/ID3 — le
+// STESSE fonti del fallback artistGenreTags del PC) fanno da chiave.
+function genreTagWeights(): { tagW: Map<string, number>; genreW: Map<string, number>; maxT: number; maxG: number } {
+  const tags = tasteRowsOffline('tag');
+  const genres = tasteRowsOffline('genre');
+  return {
+    tagW: new Map(tags.map((r) => [normTag(r.value), r.weight])),
+    genreW: new Map(genres.map((r) => [normTag(r.value), r.weight])),
+    maxT: Math.max(1, ...tags.map((r) => Math.abs(r.weight))),
+    maxG: Math.max(1, ...genres.map((r) => Math.abs(r.weight))),
+  };
+}
+
+// Affinità genere/tag di un artista — formula speculare a tagAffinity del PC:
+// tag a peso pieno, generi a 0.6, normalizzata e clampata. Senza conoscenza
+// del genere (artista mai risolto) è neutra: non sposta la classifica.
+// Esportata per i test di contratto (è pura).
+export function genreTagAff(w: ReturnType<typeof genreTagWeights>, genreStr: string | null): number {
+  if (!genreStr) return 0;
+  const tokens = genreStr.split(/[|/,]/).map((x) => normTag(x)).filter((x) => x.length > 2);
+  if (!tokens.length) return 0;
+  let s = 0;
+  for (const nx of tokens) s += (w.tagW.get(nx) ?? 0) + (w.genreW.get(nx) ?? 0) * 0.6;
+  return Math.max(-1, Math.min(1, s / (tokens.length * Math.max(w.maxT, w.maxG * 0.6))));
+}
+
+// Boost di co-ascolto: gli artisti che suonano nella stessa mezz'ora dei tuoi
+// top-artisti salgono — il segnale più forte del PC (stationForYou) replicato
+// sulle coppie note al telefono (cache PC + compattate + coda pendente).
+function coocBoostMap(): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const r of tasteRowsOffline('artist').filter((x) => x.weight > 0).slice(0, 5))
+    for (const c of localCooc(r.value, 4)) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const mx = Math.max(1, ...counts.values());
+  return new Map([...counts].map(([a, n]) => [a, n / mx]));
+}
+
+// Tracce del pool con metadati di provenienza: srcN = quante fonti
+// indipendenti le hanno proposte (accordo fonti del PC), from = l'artista
+// seme che le ha generate (per il "perché te lo propongo").
+export type PooledRef = TrackRef & { srcN?: number; from?: string };
+
 // Filtra + riordina col gusto locale: i negativi escono, gli artisti amati
-// salgono (il rank della fonte resta un segnale secondario).
+// salgono (il rank della fonte resta un segnale secondario). Dimensioni di
+// scoring in parità col PC: peso artista × contesto orario, affinità brano,
+// affinità genere/tag, co-ascolti, accordo tra fonti, novità esplicita.
 function tasteOrder(list: TrackRef[]): TrackRef[] {
   const t = tasteSnapshot();
   const aff = localAffinity();
   const ctx = localContextBoosts();
+  const gtw = genreTagWeights();
+  const cooc = coocBoostMap();
   const n = Math.max(1, list.length);
   return dedupe(list)
     .filter((x) => {
@@ -166,10 +253,37 @@ function tasteOrder(list: TrackRef[]): TrackRef[] {
       // del brano (like/skip/completamenti decaduti), rank della fonte.
       const artistS = Math.max(-1, Math.min(1, (t.w.get(a) ?? 0) / t.max)) * (1 + 0.6 * (ctx.get(a) ?? 0)) * 1.2;
       const affS = Math.max(-1, Math.min(1, (aff.get(trackBaseKey(x.artist, x.title)) ?? 0) / 4)) * 0.4;
-      return { x, s: artistS + affS + (1 - i / n) * 0.3 };
+      // Dimensione genere/tag (0.25 sul PC): il genere noto dell'artista
+      // matcha i pesi imparati — una scoperta nel tuo genere batte una fuori.
+      const gAff = genreTagAff(gtw, spillGenreOf(a)) * 0.55;
+      // Co-ascolti coi top-artisti: cresce chi condivide le tue sessioni.
+      const coS = (cooc.get(a) ?? 0) * 0.35;
+      // Accordo fonti + novità come sul PC: proposto da più grafi = segnale;
+      // mai visto nel profilo = esplorazione premiata un poco.
+      const agS = Math.min(2, ((x as PooledRef).srcN ?? 1) - 1) * 0.2;
+      const novS = t.w.has(a) ? 0 : 0.12;
+      return { x, s: artistS + affS + gAff + coS + agS + novS + (1 - i / n) * 0.3 };
     })
     .sort((a, b) => b.s - a.s)
     .map((x) => x.x);
+}
+
+// Ordinamento col gusto dopo aver scaldato la conoscenza di genere: senza
+// questo passo i lookup sincroni trovano la cache vuota e la dimensione
+// genere/tag resta muta. Budgeted e paced — costo zero a cache calda.
+// Tetto di 2.5s all'attesa: senza rete i retry/backoff dei lookup terrebbero
+// la generazione appesa per secondi. Le chiamate in volo proseguono comunque
+// in background e scrivono la cache condivisa — il prossimo ordinamento
+// (anche di pochi secondi dopo) trova i generi già risolti.
+async function orderPool(list: TrackRef[], warmBudget = 12): Promise<TrackRef[]> {
+  if (list.length) {
+    const artists = [...new Set(list.map((x) => x.artist ?? '').filter(Boolean))];
+    await Promise.race([
+      vibeGenresFor(artists, warmBudget).catch(() => new Map<string, string | null>()),
+      new Promise((r) => setTimeout(r, 2500)),
+    ]);
+  }
+  return tasteOrder(list);
 }
 
 // Interlaccio familiari/esplorazione come la "stazione per te" del PC:
@@ -267,6 +381,79 @@ async function chartsPool(): Promise<TrackRef[]> {
   try { return await directCharts(); } catch { return []; }
 }
 
+// ---- Risoluzione videoId per candidati senza (fonte Deezer) ----
+// Controparte telefono della vid_cache del PC: i candidati Deezer/MusicBrainz
+// arrivano senza videoId — per suonarli serve una ricerca YouTube. Costosa,
+// quindi: cache persistente (positivi 30gg, negativi 2gg), budget per
+// generazione, deadline dura — in parità col budget del PC.
+const VIDK = () => `mh-vid-cache:u${myUserId()}`;
+const VID_POS_TTL = 30 * 86_400_000;
+const VID_NEG_TTL = 2 * 86_400_000;
+type VidRow = { at: number; vid: string | null; th?: string; dur?: number };
+function vidCacheRead(): Record<string, VidRow> {
+  try { return JSON.parse(localStorage.getItem(VIDK()) ?? '{}') as Record<string, VidRow>; }
+  catch { return {}; }
+}
+function vidCacheWrite(c: Record<string, VidRow>): void {
+  try {
+    const rows = Object.entries(c);
+    if (rows.length > 400) {
+      rows.sort((a, b) => b[1].at - a[1].at);
+      c = Object.fromEntries(rows.slice(0, 400));
+    }
+    localStorage.setItem(VIDK(), JSON.stringify(c));
+  } catch { /* quota: acceleratore, non dato vitale */ }
+}
+
+// Risolve IN ORDINE i videoId mancanti fino a esaurimento budget: chi resta
+// senza viene scartato a valle (non si può suonare). Concurrency bassa —
+// directSearch è una ricerca Innertube piena, su rete mobile va dosata.
+export async function resolveVideoIdsLocal<T extends { artist?: string; title: string; videoId?: string; thumbnail?: string; durationS?: number }>(
+  list: T[], budget = 10, deadlineMs = 18_000,
+): Promise<T[]> {
+  const missing = list.filter((x) => !x.videoId && x.artist && x.title);
+  if (!missing.length) return list;
+  const cache = vidCacheRead();
+  const now = Date.now();
+  const todo: T[] = [];
+  for (const x of missing) {
+    const k = trackKey(x.artist ?? '', x.title);
+    const row = cache[k];
+    if (row && now - row.at < (row.vid ? VID_POS_TTL : VID_NEG_TTL)) {
+      if (row.vid) { x.videoId = row.vid; x.thumbnail ??= row.th; x.durationS ??= row.dur; }
+      continue;
+    }
+    if (todo.length < budget) todo.push(x);
+  }
+  const deadline = Date.now() + deadlineMs;
+  let dirty = false;
+  for (let i = 0; i < todo.length; i += 3) {
+    if (Date.now() > deadline) break;
+    await Promise.all(todo.slice(i, i + 3).map(async (x) => {
+      const k = trackKey(x.artist ?? '', x.title);
+      // Solo l'esito CERTO si cachea: ricerca riuscita (con o senza risultati).
+      // Un errore di rete è ignoto — scriverlo come negativo terrebbe il brano
+      // fuori per due giorni per colpa di un singolo calo di connessione (la
+      // stessa trappola che la vid_cache del PC documenta di evitare).
+      let settled = false;
+      try {
+        // directSearch diretta, non searchPool: quest'ultima ingoia gli errori
+        // di rete restituendo [] — indistinguibile da "brano davvero assente".
+        const { directSearch } = await import('./direct');
+        const r = (await directSearch(`${x.artist} ${x.title}`, false)).songs[0];
+        settled = true;
+        if (r?.videoId && Date.now() <= deadline) {
+          x.videoId = r.videoId; x.thumbnail ??= r.thumbnail; x.durationS ??= r.durationS;
+          cache[k] = { at: Date.now(), vid: r.videoId, th: r.thumbnail, dur: r.durationS };
+        } else cache[k] = { at: Date.now(), vid: null };
+      } catch { /* esito ignoto: niente cache — si riprova alla prossima generazione */ }
+      dirty = dirty || settled;
+    }));
+  }
+  if (dirty) vidCacheWrite(cache);
+  return list;
+}
+
 // ---- Pool di scoperta tarato sui gusti ----
 // Prima il grosso della pool erano le classifiche globali: artisti mai visti
 // in cima a ogni lista autonoma. Ora i semi sono i TUOI brani più amati —
@@ -276,7 +463,8 @@ async function tasteSeededPool(library: LibraryTrack[], remoteLikes: RemoteLike[
   const likes = likedTracks(library, remoteLikes);
   const top = [...library].sort((a, b) => b.playCount - a.playCount).map(toRef);
   const seeds = shuffle(likes.length ? likes : top).slice(0, seedsN);
-  const [ups, charts, artistSongs] = await Promise.all([
+  const tastePos = tasteRowsOffline('artist').filter((x) => x.weight > 0);
+  const [ups, charts, artistSongs, deezer] = await Promise.all([
     upNextPool(seeds, Math.max(2, seedsN - 1)),
     chartsPool(),
     // Gusti senza tracce locali (seed di onboarding a PC spento, storico del
@@ -286,7 +474,7 @@ async function tasteSeededPool(library: LibraryTrack[], remoteLikes: RemoteLike[
     (async () => {
       const covered = new Set([...likes, ...top.slice(0, 15)].map((t) => normText(t.artist)));
       const out: TrackRef[] = [];
-      for (const r of tasteRowsOffline('artist').filter((x) => x.weight > 0).slice(0, 3)) {
+      for (const r of tastePos.slice(0, 3)) {
         const a = normText(r.value);
         if (!a || covered.has(a)) continue;
         covered.add(a);
@@ -294,8 +482,31 @@ async function tasteSeededPool(library: LibraryTrack[], remoteLikes: RemoteLike[
       }
       return out;
     })(),
+    // Espansione Deezer — la fonte che sul PC rompe la camera d'eco di
+    // YouTube: gli artisti SIMILI ai tuoi top (grafo diverso da upNext) e i
+    // loro brani migliori. Senza videoId: li risolve chi consuma il pool.
+    (async (): Promise<PooledRef[]> => {
+      try {
+        const { deezerExpansion } = await import('./deezerDirect');
+        const rows = await deezerExpansion(tastePos.slice(0, 3).map((r) => r.value), 3, 3);
+        return rows.map((r) => ({
+          videoId: '', title: r.title, artist: r.artist, from: r.from, srcN: 1, source: 'ytmusic' as const,
+        }));
+      } catch { return []; }
+    })(),
   ]);
-  return [...artistSongs, ...ups, ...charts.slice(0, chartsN)];
+  // Accordo fonti alla PC: stesso brano da più grafi indipendenti = segnale
+  // più forte (srcN entra nello scoring di tasteOrder).
+  const srcCount = new Map<string, number>();
+  const bump = (x: TrackRef) => {
+    const k = trackBaseKey(x.artist, x.title);
+    srcCount.set(k, (srcCount.get(k) ?? 0) + 1);
+    if ((srcCount.get(k) ?? 0) > 1) (x as PooledRef).srcN = srcCount.get(k);
+  };
+  for (const x of ups) bump(x);
+  for (const x of artistSongs) bump(x);
+  for (const x of deezer) bump(x);
+  return [...artistSongs, ...ups, ...deezer, ...charts.slice(0, chartsN)];
 }
 
 // Tracce TUE nel genere richiesto (libreria cachata: il campo genre è
@@ -459,6 +670,16 @@ async function genrePool(genre: string, library: LibraryTrack[], query?: string)
   return itunesGate(genre, [...own, ...ups, ...hits.slice(0, 15)]);
 }
 
+// Una scaletta/shelf è fatta di brani SUONABILI: i candidati senza videoId
+// (fonte Deezer) si risolvono solo se in testa alla classifica — il budget di
+// ricerche è per i brani che contano, non per la coda che nessuno vedrà.
+async function playable(list: TrackRef[], limit: number, budget = 8): Promise<TrackRef[]> {
+  if (!list.some((x) => !x.videoId)) return list.slice(0, limit);
+  const head = list.slice(0, limit + budget);
+  await resolveVideoIdsLocal(head, budget).catch(() => head);
+  return head.filter((x) => !!x.videoId).slice(0, limit);
+}
+
 // ---- suggest (Home hero) ----
 // Suggerimenti VERI anche senza PC: correlati upNext dei brani più amati
 // (novità vicine ai gusti, mai già posseduti) + qualche certezza locale.
@@ -481,6 +702,7 @@ export async function offlineSuggest(library: LibraryTrack[], remoteLikes: Remot
   const out: SuggestedTrack[] = [];
   const likes = likedTracks(library, remoteLikes);
   const owned = ownedVids(library);
+  const ownedB = ownedBaseKeys(library);
   // Senza like i playCount fanno da semi, ma un artista con peso negativo non
   // è più una prova di gradimento: resta un filtro, non un seme.
   const artistW = new Map(tasteRowsOffline('artist').map((r) => [normText(r.value), r.weight]));
@@ -497,11 +719,35 @@ export async function offlineSuggest(library: LibraryTrack[], remoteLikes: Remot
     seeds = shuffle(seeds).slice(0, 6);
   }
   const tagged = await upNextTagged(seeds, 4).catch(() => [] as { t: TrackRef; from: string }[]);
+  // Espansione Deezer come sul PC: gli artisti simili ai tuoi top portano
+  // scoperte che la camera d'eco di YouTube non vedrebbe mai. Il "perché"
+  // resta l'artista seme del profilo che ha generato la pista.
+  const dzRows = await (async (): Promise<PooledRef[]> => {
+    try {
+      const { deezerExpansion } = await import('./deezerDirect');
+      const artists = tasteRowsOffline('artist').filter((x) => x.weight > 0).slice(0, 3).map((r) => r.value);
+      if (!artists.length) return [];
+      return (await deezerExpansion(artists, 3, 3)).map((r) => ({
+        videoId: '', title: r.title, artist: r.artist, from: r.from, source: 'ytmusic' as const,
+      }));
+    } catch { return []; }
+  })();
   const fromOf = new Map(tagged.map((x) => [x.t, x.from]));
-  for (const t of tasteOrder(tagged.map((x) => x.t))) {
-    if (t.videoId && owned.has(t.videoId)) continue;
+  const fromByKey = new Map<string, string>();
+  for (const r of dzRows) if (r.from) fromByKey.set(trackBaseKey(r.artist, r.title), r.from);
+  const cands = dedupe([...tagged.map((x) => x.t), ...dzRows]);
+  const picks: TrackRef[] = [];
+  for (const t of await orderPool(cands)) {
+    if ((t.videoId && owned.has(t.videoId)) || ownedB.has(trackBaseKey(t.artist, t.title))) continue;
     if (recentKeys.has(trackBaseKey(t.artist, t.title))) continue;
-    const from = fromOf.get(t);
+    picks.push(t);
+    if (picks.length >= 14) break;
+  }
+  // I senza-id si risolvono solo qui, in testa: mai spendere ricerche sulla coda
+  await resolveVideoIdsLocal(picks, 8).catch(() => picks);
+  for (const t of picks) {
+    if (!t.videoId) continue;
+    const from = fromOf.get(t) ?? fromByKey.get(trackBaseKey(t.artist, t.title));
     out.push({ ...t, score: 1, reason: from ? `perché ascolti ${from}` : 'correlato ai tuoi preferiti', sources: ['direct'] });
   }
   // Se la rete non dà niente restano le certezze — la shelf non resta vuota,
@@ -519,15 +765,30 @@ export async function offlineSuggest(library: LibraryTrack[], remoteLikes: Remot
   return list;
 }
 
+// Scaletta cachata (generata dal PC o da una generazione precedente) riletta
+// coi gusti di ORA: uno skip/hide/unlike fatto offline dopo la generazione
+// deve valere subito anche sulle copie cachate — parità col PC, dove ogni
+// scaletta nasce filtrata dal profilo corrente. Solo FILTRO, mai riordino:
+// l'ordine della generazione originale resta.
+export function refilterCached<T extends { artist?: string; title: string }>(list: T[]): T[] {
+  if (!list.length) return list;
+  const snap = tasteSnapshot();
+  return list.filter((t) =>
+    !isPlaceholderArtist(t.artist ?? '')
+    && !blockedLocal(snap, t.artist ?? '')
+    && !snap.neg.has(trackBaseKey(t.artist ?? '', t.title)));
+}
+
 // ---- autoplaylist ----
 export async function offlineAutoplaylist(id: string, library: LibraryTrack[], remoteLikes: RemoteLike[], prev?: TrackRef[]): Promise<TrackRef[]> {
   const likes = likedTracks(library, remoteLikes);
   const top = [...library].sort((a, b) => b.playCount - a.playCount).map(toRef);
   const owned = ownedVids(library);
 
+  const ownedB = ownedBaseKeys(library);
   const fresh = async (minus = true): Promise<TrackRef[]> => {
     const pool = await tasteSeededPool(library, remoteLikes);
-    return minus ? pool.filter((t) => !t.videoId || !owned.has(t.videoId)) : pool;
+    return minus ? pool.filter((t) => (!t.videoId || !owned.has(t.videoId)) && !ownedB.has(trackBaseKey(t.artist, t.title))) : pool;
   };
 
   let list: TrackRef[] = [];
@@ -541,13 +802,13 @@ export async function offlineAutoplaylist(id: string, library: LibraryTrack[], r
       .map((t) => ({ t, s: (aff.get(trackBaseKey(t.artist, t.title)) ?? 0) + ((t as LibraryTrack).playCount ?? 0) * 0.5 }))
       .filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.t);
   }
-  else if (id === 'mix') list = tasteOrder([...likes, ...top.slice(0, 15), ...(await fresh(false)).slice(0, 10)]);
+  else if (id === 'mix') list = await orderPool([...likes, ...top.slice(0, 15), ...(await fresh(false)).slice(0, 10)]);
   // Scoperte/novità: pool tarata sui gusti e ORDINATA — prima usciva in ordine
   // grezzo (le classifiche dominavano → artisti sconosciuti in testa).
-  else if (id === 'scoperte' || id === 'nuove') list = tasteOrder(await fresh(true));
-  else if (id.startsWith('genre:')) list = tasteOrder(await genrePool(id.slice(6), library));
-  else if (id.startsWith('artist:')) list = tasteOrder(dedupe([...await searchPool(id.slice(7)), ...await upNextPool(likes, 1)]));
-  return dropPrev(dedupe(list), prev, 10).slice(0, 50);
+  else if (id === 'scoperte' || id === 'nuove') list = await orderPool(await fresh(true));
+  else if (id.startsWith('genre:')) list = await orderPool(await genrePool(id.slice(6), library));
+  else if (id.startsWith('artist:')) list = await orderPool(dedupe([...await searchPool(id.slice(7)), ...await upNextPool(likes, 1)]));
+  return playable(dropPrev(dedupe(list), prev, 10), 50);
 }
 
 // ---- stazioni / radio ----
@@ -568,8 +829,8 @@ export async function offlineStation(id: string, library: LibraryTrack[], remote
   const def = STATIONS.find((s) => s.id === id);
   // Stazione di genere: i tuoi brani di quel genere + correlati + catalogo,
   // non solo la query nuda (parità col seed Last.fm del PC).
-  if (def?.genre) return dropPrev(tasteOrder(await genrePool(def.genre, library, def.query)), prev).slice(0, 40);
-  if (def?.query) return dropPrev(tasteOrder(await searchPool(def.query)), prev).slice(0, 40);
+  if (def?.genre) return playable(dropPrev(await orderPool(await genrePool(def.genre, library, def.query)), prev), 40);
+  if (def?.query) return playable(dropPrev(await orderPool(await searchPool(def.query)), prev), 40);
 
   // stazioni personali: equivalenti locali
   const likes = likedTracks(library, remoteLikes);
@@ -590,28 +851,28 @@ export async function offlineStation(id: string, library: LibraryTrack[], remote
     // familiari con esplorazione interlacciata ogni ~4 posizioni.
     const pool = await tasteSeededPool(library, remoteLikes, 5, 6);
     const own = [...likes.slice(0, 20), ...top.slice(0, 10)];
-    const ordered = tasteOrder(dedupe([...own, ...pool]));
-    return dropPrev(interleaveExplore(ordered), prev).slice(0, 40);
+    const ordered = await orderPool(dedupe([...own, ...pool]));
+    return playable(dropPrev(interleaveExplore(ordered), prev), 40);
   }
   else { // 'novita-te' | 'scoperte' | id sconosciuti: novità + correlati ai gusti
     const pool = await tasteSeededPool(library, remoteLikes);
-    list = pool.filter((t) => !t.videoId || !owned.has(t.videoId));
+    list = pool.filter((t) => (!t.videoId || !owned.has(t.videoId)) && !ownedBaseKeys(library).has(trackBaseKey(t.artist, t.title)));
   }
   // Il filtro/ordine sui gusti locali replica il TasteCtx del PC:
   // artisti dislikati fuori, brani skippati fuori, artisti amati in testa.
-  return dropPrev(tasteOrder(list), prev).slice(0, 40);
+  return playable(dropPrev(await orderPool(list), prev), 40);
 }
 
 export async function offlineRadio(kind: 'artist' | 'genre', value: string, library: LibraryTrack[] = [], prev?: TrackRef[]): Promise<TrackRef[]> {
   // Genere: i semi sono i TUOI brani di quel genere (era "${genre} hits" nudo —
   // tirava fuori roba generica e artisti sconosciuti).
-  if (kind === 'genre') return dropPrev(tasteOrder(await genrePool(value, library)), prev).slice(0, 40);
+  if (kind === 'genre') return playable(dropPrev(await orderPool(await genrePool(value, library)), prev), 40);
   const found = await searchPool(value);
   // Il seed tiene ~1/3 della scaletta (parità col PC), interlacciato coi
   // correlati ordinati sui gusti locali. Match a parole intere: una radio
   // su "Nas" non semina "Anastacia" (era sottostringa nuda).
   const seed = found.filter((t) => artistNameContained(value, t.artist ?? ''));
-  const rest = tasteOrder(dedupe([...(await upNextPool(seed.length ? seed : found, 1)), ...found]))
+  const rest = (await orderPool(dedupe([...(await upNextPool(seed.length ? seed : found, 1)), ...found])))
     .filter((t) => !seed.some((s) => s.videoId === t.videoId));
   const out: TrackRef[] = [];
   let ri = 0;
@@ -621,7 +882,7 @@ export async function offlineRadio(kind: 'artist' | 'genre', value: string, libr
     else if (seed.length) out.push(seed.shift()!);
     else break;
   }
-  return dropPrev(dedupe(out), prev);
+  return playable(dropPrev(dedupe(out), prev), 40);
 }
 
 // Continuazione radio col PC spento: upNext diretto filtrato sui gusti
@@ -630,7 +891,7 @@ export async function offlineContinue(videoId: string, artist: string, ctx?: str
   const { directUpNext } = await import('./direct');
   const ups = await directUpNext(videoId).catch(() => [] as TrackRef[]);
   if (!ups.length) return [];
-  const ordered = tasteOrder(ups);
+  const ordered = await orderPool(ups, 6);
   // Contesto di genere: la continuazione non deve derivare — lo stesso gate
   // iTunes della scaletta (era il buco per cui "blues" scivolava nel rock).
   const genreCtx = ctx?.startsWith('radio:genre:') ? ctx.slice(12)
@@ -756,7 +1017,7 @@ export async function offlineAssistant(req: AssistantRequest): Promise<Assistant
   ]);
   const neg = localSkipKeys();
   const snap = tasteSnapshot();
-  const poolOk = tasteOrder(poolRaw)
+  const poolOk = (await orderPool(poolRaw))
     .filter((t) => t.videoId && !isExcluded(t.artist ?? '') && !neg.has(trackBaseKey(t.artist ?? '', t.title))
       && !blockedLocal(snap, t.artist ?? ''));
 

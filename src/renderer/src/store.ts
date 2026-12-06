@@ -14,7 +14,7 @@ export type { Screen };
 import { queueRemoteLike, queueLibLike, queueEvent, queueSearchPick, queueListen, queueDownload, pendingLikesMap, pendingLikeEntries } from './pendingSync';
 import { statsLogAppend } from './localStatsLog';
 import { markStrongSignal } from './skipGuard';
-import { cachedAuto, cacheAuto, offlineStation, offlineRadio } from './offlineRec';
+import { cachedAuto, cacheAuto, offlineStation, offlineRadio, refilterCached } from './offlineRec';
 import { applyPendingLibOps } from './localData';
 import { phoneReconcile, phoneIndex, phoneIndexPut, phoneIndexDel, phonePut, phoneDel, phoneInvalidate, phoneVidId, phoneMigrateId, phoneEvictOldest, phoneFreeMB } from './phoneLocal';
 import { trackKey } from '../../shared/taste';
@@ -586,7 +586,8 @@ export const useApp = create<AppState>((set, get) => ({
       if (tracks.length) cacheAuto(`st:${stationId}`, tracks);
     } catch {
       // PC spento: ultima scaletta generata dal PC, poi approssimazione locale
-      tracks = cachedAuto<TrackRef[]>(`st:${stationId}`)
+      const re = refilterCached(cachedAuto<TrackRef[]>(`st:${stationId}`) ?? []);
+      tracks = (re.length ? re : null)
         ?? await offlineStation(stationId, get().library, get().remoteLikeList).catch(() => []);
     }
     if (!tracks?.length) { get().toast('Stazione vuota, riprova tra poco', 'err'); return; }
@@ -601,7 +602,8 @@ export const useApp = create<AppState>((set, get) => ({
       tracks = await api().rec.radio(kind, value);
       if (tracks.length) cacheAuto(`radio:${kind}:${value}`, tracks);
     } catch {
-      tracks = cachedAuto<TrackRef[]>(`radio:${kind}:${value}`)
+      const re = refilterCached(cachedAuto<TrackRef[]>(`radio:${kind}:${value}`) ?? []);
+      tracks = (re.length ? re : null)
         ?? await offlineRadio(kind, value, get().library).catch(() => []);
     }
     if (!tracks?.length) { get().toast('Radio non disponibile ora', 'err'); return; }

@@ -8,7 +8,7 @@ import { SectionTitle, Empty, LoadingState } from '../components/common';
 import TrackRow from '../components/TrackRow';
 import { STATIONS } from '../../../shared/types';
 import type { StationDef, TrackRef } from '../../../shared/types';
-import { cachedAuto, cacheAuto, offlineStation, offlineRadio, cleanTags } from '../offlineRec';
+import { cacheAuto, offlineStation, offlineRadio, cleanTags, stationOfflineFresh } from '../offlineRec';
 import { pcGone } from '../remote';
 import { pushBack } from '../backStack';
 import { displayTag } from '../../../shared/taste';
@@ -107,10 +107,14 @@ function StationDetail({ sel }: { sel: StationSel }) {
       // PC spento: ultima scaletta generata, poi approssimazione locale
       // (query della stazione / like+libreria cachate / ricerca diretta).
       const s = useApp.getState();
-      const t = (regen ? undefined : cachedAuto<TrackRef[]>(ck))
-        ?? await (sel.kind === 'station'
+      const t = regen
+        ? await (sel.kind === 'station'
           ? offlineStation(sel.id, s.library, s.remoteLikeList, prev)
-          : offlineRadio(sel.radioKind, sel.value, s.library, prev)).catch(() => []);
+          : offlineRadio(sel.radioKind, sel.value, s.library, prev)).catch(() => [])
+        : await stationOfflineFresh(ck, () => sel.kind === 'station'
+          ? offlineStation(sel.id, s.library, s.remoteLikeList, prev)
+          : offlineRadio(sel.radioKind, sel.value, s.library, prev));
+      if (regen && t?.length) cacheAuto(ck, t); // la rigenerazione offline diventa la copia corrente
       setTracks(t ?? []);
       if (!t?.length) toast(`Stazione non disponibile — ${pcGone()} e nessuna traccia trovata`, 'info');
     } finally {
