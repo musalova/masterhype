@@ -48,6 +48,16 @@ describe('compattazione coda playlist', () => {
     const out = compactPlOps([op('rename', [3, 'a']), op('rename', [3, 'b'])]);
     expect(out.map((o) => o.args[1])).toEqual(['b']);
   });
+  it('createWith + remove offline si cancellano del tutto (scala CD salvata e poi eliminata)', () => {
+    const out = compactPlOps([op('createWith', ['Scala CD', 'cd', [1, 2], -7]), op('rename', [-7, 'X']), op('remove', [-7])]);
+    expect(out).toEqual([]);
+  });
+  it('rename di una createWith offline si piega dentro la create', () => {
+    const out = compactPlOps([op('createWith', ['Scala CD', 'cd', [1, 2], -7]), op('rename', [-7, 'Scala nuova'])]);
+    expect(out).toHaveLength(1);
+    expect(out[0].op).toBe('createWith');
+    expect(out[0].args[0]).toBe('Scala nuova');
+  });
   it('removeTrack annulla l\'add precedente (per id e per ref)', () => {
     expect(compactPlOps([op('add', [3, 9]), op('removeTrack', [3, 9])])).toEqual([]);
     const ref = { videoId: 'yt1', title: 't', artist: 'a' };

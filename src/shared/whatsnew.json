@@ -1,4 +1,7 @@
 {
+  "0.5.36": [
+    "Corretto: una playlist creata e poi eliminata mentre sei senza PC non lascia più lavoro inutile in coda — la sincronizzazione al ritorno è più veloce e pulita"
+  ],
   "0.5.35": [
     "Corretto il profilo dei gusti: brani senza artista reale (\"Sconosciuto\", \"Importato\"…) non finiscono più in cima agli artisti che ami — i suggerimenti e le radio tornano a rispecchiare i tuoi artisti veri",
     "Il brano in vetrina nella Home cambia più spesso e non si ripete alla stessa ora ogni giorno"

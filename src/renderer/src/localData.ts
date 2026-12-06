@@ -81,11 +81,15 @@ export function compactPlOps(ops: PendingPlOp[]): PendingPlOp[] {
   for (const o of ops) {
     const pl = Number(o.args[0]);
     if (o.op === 'remove' && pl < 0) {
-      const created = out.some((x) => x.op === 'create' && Number(x.args[2]) === pl);
-      if (created) {
+      // Temp id: args[2] per 'create', args[3] per 'createWith' (scala CD
+      // salvata offline). Senza il secondo caso una createWith eliminata
+      // offline restava in coda intera: drain inutile di create+add+delete.
+      const isCreate = (x: PendingPlOp): boolean =>
+        (x.op === 'create' && Number(x.args[2]) === pl) || (x.op === 'createWith' && Number(x.args[3]) === pl);
+      if (out.some(isCreate)) {
         for (let i = out.length - 1; i >= 0; i--) {
           const x = out[i];
-          if ((x.op === 'create' && Number(x.args[2]) === pl) || (x.op !== 'create' && x.op !== 'createWith' && Number(x.args[0]) === pl)) out.splice(i, 1);
+          if (isCreate(x) || (x.op !== 'create' && x.op !== 'createWith' && Number(x.args[0]) === pl)) out.splice(i, 1);
         }
         continue;
       }
@@ -93,6 +97,8 @@ export function compactPlOps(ops: PendingPlOp[]): PendingPlOp[] {
     if (o.op === 'rename') {
       const c = out.find((x) => x.op === 'create' && Number(x.args[2]) === pl);
       if (c) { c.args = [o.args[1], c.args[1], c.args[2]]; continue; }
+      const cw = out.find((x) => x.op === 'createWith' && Number(x.args[3]) === pl);
+      if (cw) { cw.args = [o.args[1], cw.args[1], cw.args[2], cw.args[3]]; continue; }
       const prev = out.findIndex((x) => x.op === 'rename' && Number(x.args[0]) === pl);
       if (prev >= 0) out.splice(prev, 1);
     }
