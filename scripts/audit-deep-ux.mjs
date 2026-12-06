@@ -161,6 +161,95 @@ try {
   await shot('deepux-stats-mobile');
   await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Indietro'))?.click()`);
 
+  // ---- TEST 6: scrollspy — la chip attiva segue lo scroll manuale ----
+  await viewport(1365, 900);
+  await ev(`window.__app.getState().nav('settings')`);
+  await sleep(900);
+  const spyBefore = await ev(`document.querySelector('button[data-sec][aria-current]')?.textContent?.trim() ?? ''`);
+  // scrolla in fondo alla pagina impostazioni (ultima sezione visibile)
+  await ev(`[...document.querySelectorAll('.bg-panel[id^=setsec]')].at(-1)?.scrollIntoView({ block: 'start' })`);
+  await sleep(700);
+  const spyAfter = await ev(`document.querySelector('button[data-sec][aria-current]')?.textContent?.trim() ?? ''`);
+  check('settings: scrollspy evidenzia la sezione corrente', spyBefore !== spyAfter && spyAfter.length > 0, JSON.stringify({ prima: spyBefore, dopo: spyAfter }));
+
+  // ---- TEST 7/8: libreria lunga — rendering progressivo + menu accessibile ----
+  await ev(`(() => {
+    const tracks = Array.from({ length: 300 }, (_, i) => ({
+      id: 9000 + i, videoId: 'fakevid' + i, title: 'Brano prova ' + i, artist: 'Artista ' + (i % 20),
+      album: 'Album prova', durationS: 200, liked: false, source: 'local',
+    }));
+    window.__app.setState({ library: tracks, libraryLoaded: true });
+  })()`);
+  await ev(`window.__app.getState().nav('library')`);
+  await sleep(1200);
+  const rowsInitial = await ev(`document.querySelectorAll('.track-row').length`);
+  check('libreria: rendering progressivo limita le righe iniziali (300 brani)', rowsInitial > 0 && rowsInitial <= 100, `righe montate: ${rowsInitial}/300`);
+  // scrolla al fondo della lista → il sentinel deve montare altre righe
+  // (lo scroller è il div .overflow-y-auto della schermata, non <main>)
+  const scrollLib = `(() => { const sc = document.querySelector('.track-row')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()`;
+  await ev(scrollLib);
+  await sleep(900);
+  await ev(scrollLib);
+  await sleep(900);
+  const rowsAfter = await ev(`document.querySelectorAll('.track-row').length`);
+  check('libreria: lo scroll rivela altre righe', rowsAfter > rowsInitial, `${rowsInitial} → ${rowsAfter}`);
+
+  // ---- TEST 7: menu brano — semantica ARIA + navigazione tastiera ----
+  await ev(`(() => { const sc = document.querySelector('.track-row')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop = 0; })()`);
+  await sleep(400);
+  await ev(`document.querySelector('.track-row button[aria-haspopup="menu"]')?.click()`);
+  await sleep(700);
+  const menuInfo = await ev(`(() => {
+    const menu = document.querySelector('[role="menu"]');
+    if (!menu) return { open: false };
+    return {
+      open: true,
+      items: menu.querySelectorAll('[role="menuitem"]').length,
+      focusIn: menu.contains(document.activeElement),
+      expanded: document.querySelector('[aria-haspopup="menu"]')?.getAttribute('aria-expanded'),
+    };
+  })()`);
+  check('menu: si apre con role=menu e voci menuitem', menuInfo.open && menuInfo.items >= 4, JSON.stringify(menuInfo));
+  check('menu: aria-expanded sul trigger', menuInfo.expanded === 'true');
+  check('menu: il focus entra nel menu in apertura', menuInfo.focusIn === true);
+  // freccia giù sposta il focus alla voce successiva
+  const focusBefore = await ev(`document.activeElement?.textContent?.trim() ?? ''`);
+  await ev(`document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
+  await sleep(200);
+  const focusAfter = await ev(`document.activeElement?.textContent?.trim() ?? ''`);
+  check('menu: ArrowDown sposta il focus sulla voce successiva', focusBefore !== focusAfter && focusAfter.length > 0, JSON.stringify({ prima: focusBefore, dopo: focusAfter }));
+  // Esc chiude e il focus torna sul trigger ⋮
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await sleep(500);
+  const escCheck = await ev(`(() => ({
+    closed: !document.querySelector('[role="menu"]'),
+    focusBack: document.activeElement?.getAttribute?.('aria-haspopup') === 'menu',
+  }))()`);
+  check('menu: Esc chiude e il focus torna sul trigger', escCheck.closed && escCheck.focusBack, JSON.stringify(escCheck));
+  // pulizia: svuota la libreria finta
+  await ev(`window.__app.setState({ library: [], libraryLoaded: true })`);
+
+  // ---- TEST 9: scansione accessibilità — bottoni senza nome accessibile ----
+  const a11yScan = `(() => {
+    const bad = [];
+    for (const b of document.querySelectorAll('button')) {
+      if (b.offsetParent === null) continue; // invisibili: fuori scope
+      const name = (b.getAttribute('aria-label') ?? b.textContent ?? '').trim() || b.getAttribute('title') || '';
+      if (!name) bad.push(b.outerHTML.slice(0, 90));
+    }
+    return bad;
+  })()`;
+  let worstScan = [];
+  for (const screen of ['home', 'library', 'search', 'stations', 'settings']) {
+    await ev(`window.__app.getState().nav('${screen}')`);
+    await sleep(800);
+    const bad = await ev(a11yScan);
+    worstScan.push(`${screen}:${Array.isArray(bad) ? bad.length : '?'}`);
+    if (Array.isArray(bad) && bad.length) console.log(`  esempi ${screen}:`, bad.slice(0, 4).join(' // '));
+  }
+  const totalBad = worstScan.reduce((a, s) => a + parseInt(s.split(':')[1] || '0', 10), 0);
+  check('a11y: bottoni con nome accessibile sulle schermate principali', totalBad === 0, worstScan.join(' '));
+
   check('nessuna eccezione renderer', errors.length === 0, errors.slice(0, 2).join('|'));
   console.log(`Screenshots: ${output}`);
 } finally {

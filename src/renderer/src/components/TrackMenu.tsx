@@ -65,19 +65,43 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
   // Il menu vive in un portal su <body> (content-visibility/contain:paint dei
   // contenitori taglierebbe qualsiasi figlio, anche fixed). Chiusura: scroll
   // esterno, resize, Esc, click sull'overlay, tasto indietro Android.
+  // Navigazione da tastiera dentro il menu (pattern WAI-ARIA menu):
+  // ↑/↓ si muovono tra le voci, Home/End ai capi, Tab chiude come da spec.
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])];
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(idx - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); }
+  };
+  const kbCloseRef = useRef(false);
   useEffect(() => {
     if (!menu) return;
+    const triggerEl = menuBtnRef.current; // catturato ora: al cleanup .current può essere null
+    // All'apertura il focus entra nel menu (sul primo item): chi naviga da
+    // tastiera o screen reader non deve tabulare "a vuoto" dietro l'overlay.
+    const raf = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus();
+    });
     const onScroll = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Tab') { kbCloseRef.current = true; setMenu(false); }
+    };
     const popBack = pushBack(() => { setMenu(false); return true; });
     document.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
     document.addEventListener('keydown', onKey);
     return () => {
       popBack();
+      cancelAnimationFrame(raf);
       document.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
       document.removeEventListener('keydown', onKey);
+      // Chiusura da tastiera (Esc/Tab): il focus torna sul bottone ⋮ —
+      // altrimenti ricadrebbe su <body> e la navigazione ripartirebbe da zero.
+      if (kbCloseRef.current) { kbCloseRef.current = false; triggerEl?.focus(); }
     };
   }, [menu]);
 
@@ -105,32 +129,32 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
           </div>
           {/* Azioni di riga: su mobile la riga mostra solo Cuore+⋮, il resto è qui */}
           {showAddCd && !phoneOnly && !isStandalone() && (
-            <button onClick={() => { setMenu(false); if (libTrack) addToCd(libTrack); else void downloadToCd(t); }} className={mi}>
+            <button role="menuitem" onClick={() => { setMenu(false); if (libTrack) addToCd(libTrack); else void downloadToCd(t); }} className={mi}>
               <Disc3 size={isz} className="text-dim" /> {libTrack ? 'Aggiungi al CD' : 'Scarica e aggiungi al CD'}
             </button>
           )}
           {!inLib && !isStandalone() && (
-            <button onClick={() => { setMenu(false); void addDownload(t).catch(() => toast(`Download sul PC non avviato — ${isRemote() && !isOnline() ? pcGone() : 'riprova'}`, 'info')); }} className={mi}>
+            <button role="menuitem" onClick={() => { setMenu(false); void addDownload(t).catch(() => toast(`Download sul PC non avviato — ${isRemote() && !isOnline() ? pcGone() : 'riprova'}`, 'info')); }} className={mi}>
               <Download size={isz} className="text-dim" /> Scarica in libreria (sul PC)
             </button>
           )}
           {isRemote() && pid != null && !phoneBusy && (
-            <button onClick={() => { setMenu(false); if (onPhone) void removeFromPhone(pid); else void downloadToPhone(t).catch(() => {}); }} className={mi}>
+            <button role="menuitem" onClick={() => { setMenu(false); if (onPhone) void removeFromPhone(pid); else void downloadToPhone(t).catch(() => {}); }} className={mi}>
               <Smartphone size={isz} className={onPhone ? 'text-accent' : 'text-dim'} fill={onPhone ? 'currentColor' : 'none'} />
               {onPhone ? 'Rimuovi dal telefono' : 'Scarica sul telefono (offline)'}
             </button>
           )}
           {move && (
             <>
-              <button onClick={() => { setMenu(false); move(-1); }} className={mi}><ChevronUp size={isz} className="text-dim" /> Sposta su</button>
-              <button onClick={() => { setMenu(false); move(1); }} className={mi}><ChevronDown size={isz} className="text-dim" /> Sposta giù</button>
+              <button role="menuitem" onClick={() => { setMenu(false); move(-1); }} className={mi}><ChevronUp size={isz} className="text-dim" /> Sposta su</button>
+              <button role="menuitem" onClick={() => { setMenu(false); move(1); }} className={mi}><ChevronDown size={isz} className="text-dim" /> Sposta giù</button>
             </>
           )}
-          <button onClick={() => { setMenu(false); dislike(t); }} className={mi}>
+          <button role="menuitem" onClick={() => { setMenu(false); dislike(t); }} className={mi}>
             <ThumbsDown size={isz - 1} className="text-dim" /> Meno così — il motore impara
           </button>
           {showRemove && (
-            <button
+            <button role="menuitem"
               onClick={() => {
                 if (!dangerRemove || confirming) { setConfirming(false); setMenu(false); onRemove?.(); }
                 else { setConfirming(true); setTimeout(() => setConfirming(false), 3000); }
@@ -144,13 +168,13 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
         </>
       )}
       {/* Azioni rapide stile Spotify: coda e radio valgono per ogni brano */}
-      <button onClick={() => { setMenu(false); useApp.getState().playNext(t); }} className={mi}>
+      <button role="menuitem" onClick={() => { setMenu(false); useApp.getState().playNext(t); }} className={mi}>
         <ListStart size={isz} className="text-dim" /> Riproduci dopo
       </button>
-      <button onClick={() => { setMenu(false); useApp.getState().enqueue(t); }} className={mi}>
+      <button role="menuitem" onClick={() => { setMenu(false); useApp.getState().enqueue(t); }} className={mi}>
         <ListEnd size={isz} className="text-dim" /> Aggiungi in coda
       </button>
-      <button onClick={() => { setMenu(false); useApp.getState().openStation({ kind: 'radio', radioKind: 'artist', value: t.artist }); }} className={mi}>
+      <button role="menuitem" onClick={() => { setMenu(false); useApp.getState().openStation({ kind: 'radio', radioKind: 'artist', value: t.artist }); }} className={mi}>
         <Radio size={isz} className="text-dim" /> Radio di {t.artist}
       </button>
       {/* Qualsiasi brano, anche non scaricato (stile Spotify): se non è in
@@ -162,7 +186,7 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
           {plsLoading && <div className={`${mobile ? 'px-4 py-3' : 'px-3 py-2'} text-xs text-dim flex items-center gap-2`}><Loader2 size={12} className="animate-spin" /> Carico le playlist…</div>}
           {!plsLoading && pls.length === 0 && <div className={`${mobile ? 'px-4 py-3' : 'px-3 py-2'} text-xs text-dim`}>Nessuna playlist — creala in Playlist</div>}
           {pls.map((p) => (
-            <button key={p.id}
+            <button role="menuitem" key={p.id}
               onClick={async () => {
                 setMenu(false);
                 try {
@@ -176,7 +200,7 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
               <ListPlus size={isz} className="text-dim" /> {p.name}
             </button>
           ))}
-          <button onClick={() => { setMenu(false); nav('playlists'); }}
+          <button role="menuitem" onClick={() => { setMenu(false); nav('playlists'); }}
             className={`${mi} ${mobile ? '' : 'text-xs'} text-accent`}>Gestisci playlist →</button>
         </>
       )}
@@ -204,7 +228,12 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
   return (
     <>
       <button ref={menuBtnRef}
+        aria-haspopup="menu" aria-expanded={menu}
         onClick={(e) => { e.stopPropagation(); if (menu) setMenu(false); else void openMenu(); }}
+        onKeyDown={(e) => {
+          // Pattern menu-button: Apri con ↓/↑ porta il focus dentro il menu
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !menu) { e.preventDefault(); void openMenu(); }
+        }}
         className={btnClassName ?? 'p-1 text-dim hover:text-txt'} title="Altre opzioni" aria-label={`Altre opzioni per ${t.title}`}>
         <MoreHorizontal size={15} />
       </button>
@@ -214,7 +243,8 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
           {mobile ? (
             // Bottom-sheet: su touch il popover ancorato è piccolo e sotto il
             // dito — la lista intera scorre, i target restano da ~44px.
-            <motion.div ref={menuRef} initial={{ y: '100%' }} animate={{ y: 0 }}
+            <motion.div ref={menuRef} role="menu" aria-label={`Azioni per ${t.title}`} onKeyDown={onMenuKey}
+              initial={{ y: '100%' }} animate={{ y: 0 }}
               transition={{ type: 'spring', damping: 32, stiffness: 380 }}
               className="fixed z-[90] inset-x-0 bottom-0 rounded-t-2xl bg-panel2 border-t border-line shadow-2xl max-h-[78vh] overflow-y-auto pb-[max(env(safe-area-inset-bottom),12px)]">
               <div className="sticky top-0 pt-2 pb-1 bg-panel2 rounded-t-2xl z-10">
@@ -223,7 +253,7 @@ export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dange
               {menuBody}
             </motion.div>
           ) : (
-            <div ref={menuRef} style={menuPos}
+            <div ref={menuRef} role="menu" aria-label={`Azioni per ${t.title}`} onKeyDown={onMenuKey} style={menuPos}
               className="fixed z-[90] w-52 bg-panel2 border border-line rounded-lg shadow-2xl py-1 overflow-y-auto">
               {menuBody}
             </div>

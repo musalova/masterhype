@@ -28,11 +28,21 @@ let beforeQuit: () => void = () => {};
 
 // In dev (electron .) app.getVersion() legge la package.json di Electron
 // ("45.x"), non la nostra: la versione vera sta nella package.json della root.
+// Attenzione al percorso: `electron .` → appPath = root, ma gli audit e gli
+// smoke test lanciano `electron out/main/index.js` → appPath = out/main e la
+// package.json della root sta due livelli sopra (o accanto a __dirname).
 export function appVersion(): string {
   if (app.isPackaged) return app.getVersion();
-  try {
-    return JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).version ?? app.getVersion();
-  } catch { return app.getVersion(); }
+  for (const candidate of [
+    join(app.getAppPath(), 'package.json'),
+    join(__dirname, '..', '..', 'package.json'),
+  ]) {
+    try {
+      const v = JSON.parse(readFileSync(candidate, 'utf8')).version as string | undefined;
+      if (v) return v;
+    } catch { /* prova il prossimo */ }
+  }
+  return app.getVersion();
 }
 
 let state: AppUpdateState = { phase: 'idle', current: '' };

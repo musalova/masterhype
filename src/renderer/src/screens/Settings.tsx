@@ -33,6 +33,8 @@ const KIND_LABEL: Record<string, string> = {
 // mantenere a mano in parallelo). Click = scroll dolce alla sezione.
 function SectionNav({ scrollRef }: { scrollRef: { current: HTMLDivElement | null } }) {
   const [secs, setSecs] = useState<{ id: string; label: string }[]>([]);
+  const [active, setActive] = useState('');
+  const navRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = scrollRef.current;
     if (!root) return;
@@ -41,22 +43,55 @@ function SectionNav({ scrollRef }: { scrollRef: { current: HTMLDivElement | null
       return !!h?.textContent?.trim() && typeof h.className === 'string' && h.className.includes('uppercase')
         && !el.parentElement?.closest('.bg-panel');
     });
-    const out: { id: string; label: string }[] = [];
+    const out: { id: string; label: string; el: HTMLElement }[] = [];
     cards.forEach((el, i) => {
       const id = `setsec-${i}`;
       el.id = id;
       el.classList.add('scroll-mt-14');
-      out.push({ id, label: (el.firstElementChild as HTMLElement).textContent!.trim() });
+      out.push({ id, label: (el.firstElementChild as HTMLElement).textContent!.trim(), el });
     });
     setSecs(out);
+    // Scrollspy: la sezione attiva è l'ultima la cui cima è passata oltre la
+    // barra sticky (~90px). Listener passivo + rAF: niente jank di scroll.
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const cRect = root.getBoundingClientRect();
+      const line = cRect.top + 90;
+      let cur = out[0]?.id ?? '';
+      for (const s of out) {
+        if (s.el.getBoundingClientRect().top <= line) cur = s.id;
+        else break;
+      }
+      setActive((prev) => (prev === cur ? prev : cur));
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update); };
+    update();
+    root.addEventListener('scroll', onScroll, { passive: true });
+    return () => { root.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
   }, [scrollRef]);
+  // Il chip attivo resta visibile nella striscia orizzontale (scrollLeft
+  // manuale: scrollIntoView muoverebbe anche la pagina).
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || !active) return;
+    const chip = nav.querySelector<HTMLElement>(`[data-sec="${active}"]`);
+    if (!chip) return;
+    const target = chip.offsetLeft - nav.clientWidth / 2 + chip.clientWidth / 2;
+    nav.scrollTo({ left: target, behavior: 'smooth' });
+  }, [active]);
   if (secs.length < 4) return null;
   return (
-    <div className="sticky top-0 z-30 -mx-4 md:-mx-8 px-4 md:px-8 py-2 mb-1 flex gap-1.5 overflow-x-auto hscroll bg-bg/90 backdrop-blur-md border-b border-line/40">
+    <div ref={navRef} className="sticky top-0 z-30 -mx-4 md:-mx-8 px-4 md:px-8 py-2 mb-1 flex gap-1.5 overflow-x-auto hscroll bg-bg/90 backdrop-blur-md border-b border-line/40">
       {secs.map((sec) => (
-        <button key={sec.id} type="button"
+        <button key={sec.id} type="button" data-sec={sec.id}
+          aria-current={active === sec.id ? 'true' : undefined}
           onClick={() => document.getElementById(sec.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-          className="text-[11px] px-2.5 py-1 rounded-full bg-panel2 border border-line text-dim hover:text-txt hover:border-accent/50 whitespace-nowrap transition-colors shrink-0">
+          className={`text-[11px] px-2.5 py-1 rounded-full border whitespace-nowrap transition-colors shrink-0 ${
+            active === sec.id
+              ? 'bg-accent/15 text-accent border-accent/60 font-semibold'
+              : 'bg-panel2 border-line text-dim hover:text-txt hover:border-accent/50'
+          }`}>
           {sec.label}
         </button>
       ))}
@@ -106,7 +141,9 @@ function Row({ label, sub, children }: { label: string; sub?: string; children: 
   );
 }
 
-function Toggle({ v, onChange, label }: { v: boolean; onChange: (b: boolean) => void; label?: string }) {
+// label obbligatorio: lo switch è icona pura — senza nome accessibile uno
+// screen reader annuncia solo "interruttore" senza dire cosa controlla.
+function Toggle({ v, onChange, label }: { v: boolean; onChange: (b: boolean) => void; label: string }) {
   return (
     <button onClick={() => onChange(!v)} role="switch" aria-checked={v} aria-label={label}
       className={`w-10 h-6 rounded-full transition-colors relative ${v ? 'bg-accent' : 'bg-panel2 border border-line'}`}>
@@ -404,7 +441,7 @@ function DesktopUpdateCard({ s, save }: { s: Settings; save: (p: Partial<Setting
         </div></div>
       )}
       <Row label="Aggiorna automaticamente" sub="Scarica le nuove versioni in background; l'installazione avviene al riavvio">
-        <Toggle v={s.autoUpdateApp !== false} onChange={(v) => void save({ autoUpdateApp: v })} />
+        <Toggle label="Aggiorna automaticamente" v={s.autoUpdateApp !== false} onChange={(v) => void save({ autoUpdateApp: v })} />
       </Row>
       <Row label="Server aggiornamenti" sub="Vuoto = GitHub Releases (default). Compila solo per un feed alternativo/privato">
         <input value={feed} onChange={(e) => setFeed(e.target.value)} onBlur={() => void saveFeed()}
@@ -873,10 +910,10 @@ export default function Settings() {
           </select>
         </Row>
         <Row label="Normalizza volume" sub="Volume uniforme in riproduzione (guadagno misurato, mai cotto nel file — tag ReplayGain inclusi)">
-          <Toggle v={s.normalizeAudio} onChange={(v) => save({ normalizeAudio: v })} />
+          <Toggle label="Normalizza volume" v={s.normalizeAudio} onChange={(v) => save({ normalizeAudio: v })} />
         </Row>
         <Row label="Taglia silenzi inizio/fine" sub="Rimuove pause vuote tipiche dei video YouTube — distruttivo: altera il file per sempre">
-          <Toggle v={s.trimSilence} onChange={(v) => save({ trimSilence: v })} />
+          <Toggle label="Taglia silenzi inizio/fine" v={s.trimSilence} onChange={(v) => save({ trimSilence: v })} />
         </Row>
         <Row label="Paese classifiche" sub="Per Trend Radar e chart">
           <select value={s.country} onChange={(e) => save({ country: e.target.value })}
@@ -902,11 +939,11 @@ export default function Settings() {
       <div className="bg-panel border border-line rounded-xl px-5 mb-6">
         <div className="py-3 text-xs font-bold text-dim uppercase tracking-wider border-b border-line/50">Sistema e profilo</div>
         <Row label="Aggiorna yt-dlp automaticamente" sub="YouTube cambia spesso: il motore di download si tiene aggiornato da solo">
-          <Toggle v={s.autoUpdateTools} onChange={(v) => save({ autoUpdateTools: v })} />
+          <Toggle label="Aggiorna yt-dlp automaticamente" v={s.autoUpdateTools} onChange={(v) => save({ autoUpdateTools: v })} />
         </Row>
         {!isRemote() && (
           <Row label="Avvia con Windows" sub="Il telefono trova sempre il PC: OPLAY parte da solo all'accensione">
-            <Toggle v={s.autostart !== false} onChange={(v) => save({ autostart: v })} />
+            <Toggle label="Avvia con Windows" v={s.autostart !== false} onChange={(v) => save({ autostart: v })} />
           </Row>
         )}
       </div>
@@ -924,12 +961,12 @@ export default function Settings() {
           <PhoneRemoteSection />
         ) : (
           <Row label="OPLAY Remote" sub="Usa l'app da telefono/tablet sulla stessa rete Wi-Fi — gusti e preferenze condivisi col PC">
-            <Toggle v={s.remoteEnabled} onChange={async (v) => { await save({ remoteEnabled: v }); loadRemote(); }} />
+            <Toggle label="OPLAY Remote" v={s.remoteEnabled} onChange={async (v) => { await save({ remoteEnabled: v }); loadRemote(); }} />
           </Row>
         )}
         {!isRemote() && s.remoteEnabled && (
           <Row label="Mantieni il PC sveglio" sub="Mentre il server è attivo il PC non va in sospensione (lo schermo può spegnersi) — il telefono trova sempre casa">
-            <Toggle v={s.keepAwake !== false} onChange={(v) => save({ keepAwake: v })} />
+            <Toggle label="Mantieni il PC sveglio" v={s.keepAwake !== false} onChange={(v) => save({ keepAwake: v })} />
           </Row>
         )}
         {/* Pairing guidato: il telefono scopre il PC da solo (broadcast UDP)

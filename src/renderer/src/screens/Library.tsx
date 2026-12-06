@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Library as LibIcon, FolderOpen, Heart, Disc3, ListPlus, Trash2, X, LayoutGrid, List, Smartphone, Loader2, Download, FolderInput } from 'lucide-react';
 import { pickFiles } from '../files';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -51,6 +51,33 @@ export default function Library() {
       : sort === 'album' ? cmp(a.album ?? '', b.album ?? '') || cmp(a.title, b.title)
       : cmp(a.title, b.title));
   }, [library, filter, onlyLiked, onlyPhone, phoneIds, sort, removedIds]);
+
+  // La coda di riproduzione è UNA, identica per tutte le righe: calcolata una
+  // volta sola — prima ogni riga ricostruiva l'array con spread (O(n²) su
+  // librerie lunghe: 1000 brani = un milione di copie a ogni render).
+  const queue = useMemo(
+    () => [...remoteOnly.map((x) => ({ ...x, source: 'ytmusic' as const })), ...tracks],
+    [remoteOnly, tracks],
+  );
+
+  // Rendering progressivo: una libreria lunga montava TUTTE le righe al primo
+  // render (migliaia di componenti + una subscription zustand ciascuna). Si
+  // parte da 80 e se ne aggiungono 80 quando il fondo si avvicina — il primo
+  // render resta rapido anche con 2000 brani, lo scroll rivela il resto.
+  const [shown, setShown] = useState(80);
+  const total = remoteOnly.length + tracks.length;
+  const shownRemote = remoteOnly.slice(0, shown);
+  const shownTracks = tracks.slice(0, Math.max(0, shown - remoteOnly.length));
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || shown >= total) return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) setShown((n) => n + 80);
+    }, { rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shown, total]);
 
   const addAllToCd = () => {
     const burnable = tracks.filter((t) => !t.phoneOnly); // "solo telefono" non esiste sul PC
@@ -285,20 +312,17 @@ export default function Library() {
       ) : view === 'grid' ? (
         /* Vista copertine stile Netflix: poster con hover-zoom, click = play */
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-x-4 gap-y-6">
-          {remoteOnly.map((r) => <TrackPoster key={`r-${r.videoId}`} t={{ ...r, source: 'ytmusic' }}
-            queue={[...remoteOnly.map((x) => ({ ...x, source: 'ytmusic' as const })), ...tracks]} />)}
-          {tracks.map((t) => <TrackPoster key={t.id} t={t}
-            queue={[...remoteOnly.map((x) => ({ ...x, source: 'ytmusic' as const })), ...tracks]} />)}
+          {shownRemote.map((r) => <TrackPoster key={`r-${r.videoId}`} t={{ ...r, source: 'ytmusic' }} queue={queue} />)}
+          {shownTracks.map((t) => <TrackPoster key={t.id} t={t} queue={queue} />)}
         </div>
       ) : (
         <div className="bg-panel border border-line rounded-xl divide-y divide-line/50">
-          {remoteOnly.map((r, i) => (
-            <TrackRow key={`r-${r.videoId}`} t={{ ...r, source: 'ytmusic' }} index={i}
-              queue={[...remoteOnly.map((x) => ({ ...x, source: 'ytmusic' as const })), ...tracks]} />
+          {shownRemote.map((r, i) => (
+            <TrackRow key={`r-${r.videoId}`} t={{ ...r, source: 'ytmusic' }} index={i} queue={queue} />
           ))}
-          {tracks.map((t, i) => (
+          {shownTracks.map((t, i) => (
             <TrackRow key={t.id} t={t} index={remoteOnly.length + i}
-              queue={[...remoteOnly.map((x) => ({ ...x, source: 'ytmusic' as const })), ...tracks]}
+              queue={queue}
               showRemove dangerRemove
               checked={sel.has(t.id)} onCheck={(v) => toggleSel(t.id, v)}
               onRemove={async () => {
@@ -325,6 +349,7 @@ export default function Library() {
           ))}
         </div>
       )}
+      {shown < total && <div ref={sentinelRef} className="h-2" aria-hidden />}
     </div>
   );
 }
