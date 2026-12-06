@@ -65,7 +65,7 @@ export default function StatsView({ onClose }: { onClose: () => void }) {
 
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-bg overflow-y-auto">
+      className="fixed inset-x-0 top-0 bottom-20 max-md:bottom-[calc(5rem+var(--mobile-nav-height))] z-50 bg-bg overflow-y-auto">
       <div className="p-4 md:p-8 max-w-3xl mx-auto pb-24">
         <div className="flex items-center justify-between mb-4">
           <button onClick={onClose} className="flex items-center gap-1.5 text-xs text-dim hover:text-txt">

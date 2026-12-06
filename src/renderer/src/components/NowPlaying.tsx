@@ -214,6 +214,8 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   const rootRef = useRef<HTMLDivElement | null>(null);
   const actRef = useRef<HTMLDivElement | null>(null);
   const idleT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Swipe-down mobile: la vista si chiude trascinandola giù dall'impugnatura
+  const swipe = useDragControls();
   // Su mobile i toggle secondari escono dalla mini-bar e vivono qui
   const shuffle = useApp((s) => s.player.shuffle);
   const repeat = useApp((s) => s.player.repeat);
@@ -399,7 +401,16 @@ export default function NowPlaying({ cur, time, dur, playing, onClose, onSeek }:
   return (
     <motion.div ref={rootRef} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }}
       transition={{ duration: 0.22 }} onMouseMove={wake} onTouchStart={wake} onPointerDown={wake} onClick={wake}
+      drag="y" dragListener={false} dragControls={swipe}
+      dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 0.45 }}
+      onDragEnd={(_, info) => { if (info.offset.y > 110 || info.velocity.y > 550) onClose(); }}
       className={`fixed inset-0 z-[80] flex flex-col overflow-hidden bg-bg ${hideUi ? 'cursor-none' : ''}`}>
+      {/* Impugnatura swipe-down: su mobile la vista si chiude trascinandola
+          giù (gesto standard dei player telefono) — desktop invariato */}
+      <div className="md:hidden relative z-10 shrink-0 flex justify-center pt-1.5 pb-0.5 touch-none cursor-grab active:cursor-grabbing"
+        onPointerDown={(e) => swipe.start(e)}>
+        <div className="w-10 h-1 rounded-full bg-white/25" />
+      </div>
       {/* Ambient light: due aloni col colore dominante, che respirano piano */}
       <div className="absolute inset-0 pointer-events-none transition-[background] duration-1000"
         style={{ background: `radial-gradient(60% 70% at 25% 20%, rgba(${rgb},${cinema ? .22 : .38}), transparent 65%), radial-gradient(50% 60% at 80% 85%, rgba(${rgb},${cinema ? .14 : .26}), transparent 65%), var(--color-bg)` }} />

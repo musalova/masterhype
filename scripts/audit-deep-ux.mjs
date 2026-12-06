@@ -1,0 +1,142 @@
+// Audit visivo dei miglioramenti UX profondi:
+// 1. Settings: chip di navigazione sezioni presenti e funzionanti
+// 2. StatsView: la player bar resta visibile sotto l'overlay
+// 3. NowPlaying mobile: impugnatura swipe-down presente, drag chiude la vista
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const root = join(import.meta.dirname, '..');
+const profile = mkdtempSync(join(tmpdir(), 'mh-deepux-'));
+const output = process.env.MH_AUDIT_OUT || join(root, 'release', 'visual-audit');
+mkdirSync(output, { recursive: true });
+writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+  libraryDir: join(profile, 'music'), remoteEnabled: false, autostart: false,
+  autoUpdateTools: false, autoUpdateApp: false,
+}));
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+const port = 9241;
+const proc = spawn(join(root, 'node_modules', 'electron', 'dist', 'electron.exe'), [
+  join(root, 'out', 'main', 'index.js'), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`,
+], { env, stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ws, seq = 0, failures = 0;
+const pending = new Map();
+const errors = [];
+const check = (name, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); if (!ok) failures++; };
+const send = (method, params = {}) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 15000);
+  pending.set(id, (m) => { clearTimeout(timer); m.error ? reject(new Error(m.error.message)) : resolve(m.result); });
+  ws.send(JSON.stringify({ id, method, params }));
+});
+const ev = async (expression) => {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result?.value;
+};
+const shot = async (name) => {
+  const { data } = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(output, `${name}.png`), Buffer.from(data, 'base64'));
+};
+const viewport = async (width, height) => {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: width < 768 });
+  await sleep(200);
+};
+
+try {
+  let page;
+  for (let i = 0; i < 80 && !page; i++) {
+    try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((p) => p.type === 'page'); } catch {}
+    if (!page) await sleep(250);
+  }
+  if (!page) throw new Error('Electron non raggiungibile');
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.text);
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+  for (let i = 0; i < 80 && !await ev('!!window.__app'); i++) await sleep(250);
+  await ev(`localStorage.setItem('mh-pref-onboarded', 'true'); [...document.querySelectorAll('.system-cards button')].find(el => el.textContent.trim() === 'Perfetto')?.click()`);
+  await sleep(500);
+
+  // ---- TEST 1: Settings nav chips (desktop) ----
+  await viewport(1365, 900);
+  await ev(`window.__app.getState().nav('settings')`);
+  await sleep(900);
+  const chips = await ev(`[...document.querySelectorAll('main .sticky button')].map(b => b.textContent.trim())`);
+  check('settings: nav sezioni presente', Array.isArray(chips) && chips.length >= 5, JSON.stringify(chips));
+  check('settings: chip includono Aspetto e Diagnostica', chips?.some(c => c.includes('Aspetto')) && chips?.some(c => c.includes('Diagnostica')));
+  // click su un chip → scroll alla sezione
+  await ev(`[...document.querySelectorAll('main .sticky button')].find(b => b.textContent.includes('Diagnostica'))?.click()`);
+  await sleep(900);
+  check('settings: click chip porta la sezione in vista', await ev(`(() => {
+    const el = document.getElementById([...document.querySelectorAll('.bg-panel[id^=setsec]')].find(e => e.textContent.includes('Diagnostica'))?.id);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.top < innerHeight * 0.7;
+  })()`));
+  await shot('deepux-settings-nav');
+
+  // ---- TEST 2: StatsView lascia la player bar visibile ----
+  await ev(`window.__app.getState().nav('home')`);
+  await sleep(700);
+  await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Statistiche'))?.click()`);
+  await sleep(900);
+  const statsCheck = await ev(`(() => {
+    const overlay = [...document.querySelectorAll('.fixed.z-50')].find(e => e.textContent.includes('statistiche') || e.textContent.includes('Nessun ascolto'));
+    const bar = document.querySelector('.player-bar');
+    if (!overlay || !bar) return { overlay: !!overlay, bar: !!bar };
+    const o = overlay.getBoundingClientRect(), b = bar.getBoundingClientRect();
+    return { gap: b.top - o.bottom, overlap: o.bottom > b.top + 2, visible: b.height > 0 && b.top < innerHeight };
+  })()`);
+  check('stats: overlay non copre la player bar', statsCheck && !statsCheck.overlap && statsCheck.visible, JSON.stringify(statsCheck));
+  await shot('deepux-stats-player-visible');
+  await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Indietro'))?.click()`);
+  await sleep(500);
+
+  // ---- TEST 3: NowPlaying mobile — impugnatura swipe + drag chiude ----
+  await viewport(390, 844);
+  await ev(`(() => {
+    const app = window.__app.getState();
+    const q = [{ videoId: 'dQw4w9WgXcQ', title: 'Never Gonna Give You Up', artist: 'Rick Astley', source: 'ytmusic', durationS: 213 }];
+    app.play(q[0], q);
+  })()`);
+  await sleep(1200);
+  await ev(`document.querySelector('.player-bar button')?.click()`);
+  await sleep(1100);
+  check('nowplaying: impugnatura swipe presente su mobile', await ev(`(() => {
+    return [...document.querySelectorAll('div')].some((el) => typeof el.className === 'string' && el.className.includes('touch-none') && el.className.includes('cursor-grab'));
+  })()`));
+  await shot('deepux-nowplaying-handle');
+  // Simula il drag con eventi touch trusted CDP (i PointerEvent sintetici
+  // non ingaggiano il drag di framer-motion: serve input reale)
+  const hpos = await ev(`(() => {
+    const handle = [...document.querySelectorAll('div')].find((el) => typeof el.className === 'string' && el.className.includes('touch-none') && el.className.includes('cursor-grab'));
+    if (!handle) return null;
+    const r = handle.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  const touch = async (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: [{ x, y }] });
+  if (hpos) {
+    await touch('touchStart', hpos.x, hpos.y);
+    for (let i = 1; i <= 10; i++) { await touch('touchMove', hpos.x, hpos.y + i * 25); await sleep(30); }
+    await touch('touchEnd', hpos.x, hpos.y + 250);
+  }
+  await sleep(800);
+  const npGone = await ev(`![...document.querySelectorAll('div')].some((el) => typeof el.className === 'string' && el.className.includes('z-[80]'))`);
+  check('nowplaying: swipe-down chiude la vista', npGone);
+  check('nessuna eccezione renderer', errors.length === 0, errors.slice(0, 2).join('|'));
+  console.log(`Screenshots: ${output}`);
+} finally {
+  ws?.close();
+  proc.kill();
+}
+process.exitCode = failures ? 1 : 0;

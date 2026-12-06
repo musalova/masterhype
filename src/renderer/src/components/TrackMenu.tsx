@@ -15,7 +15,7 @@ import type { TrackRef, LibraryTrack, Playlist } from '../../../shared/types';
 // se lo spazio sotto non basta), mobile = bottom-sheet con intestazione brano.
 // Estratto da TrackRow per essere riusabile anche dai poster della vista
 // griglia — stesse azioni, stesso comportamento, un solo posto da mantenere.
-// TODO(unify): migrare anche TrackRow a questo componente ed eliminare la copia inline.
+// Usato da TrackRow, dai poster e dalla coda: un solo posto da mantenere.
 export function TrackMenuButton({ t, showAddCd = true, showRemove = false, dangerRemove = false, onRemove, move, btnClassName }: {
   t: TrackRef | LibraryTrack;
   showAddCd?: boolean;

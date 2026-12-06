@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings as SetIcon, FolderOpen, Check, X, Music4, KeyRound, LogIn, BrainCircuit, ThumbsDown, Activity, Wrench, FileDown, RefreshCw, Trash2, Smartphone, UserPlus, Pencil, ArrowUpCircle, MonitorSmartphone, FolderInput } from 'lucide-react';
 import QRCode from 'qrcode';
 import { api, isRemote } from '../api';
@@ -28,6 +28,42 @@ const KIND_LABEL: Record<string, string> = {
 
 // Aspetto: palette accent + riduzione animazioni. Sono del DISPOSITIVO:
 // telefono e PC possono avere look diversi, una scelta qui non tocca l'altro.
+// Navigazione a sezioni: la pagina è lunga — chip sticky in cima generate
+// dalle card realmente presenti (auto-rilevate dal DOM: niente elenchi da
+// mantenere a mano in parallelo). Click = scroll dolce alla sezione.
+function SectionNav({ scrollRef }: { scrollRef: { current: HTMLDivElement | null } }) {
+  const [secs, setSecs] = useState<{ id: string; label: string }[]>([]);
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    const cards = [...root.querySelectorAll<HTMLElement>('.bg-panel')].filter((el) => {
+      const h = el.firstElementChild as HTMLElement | null;
+      return !!h?.textContent?.trim() && typeof h.className === 'string' && h.className.includes('uppercase')
+        && !el.parentElement?.closest('.bg-panel');
+    });
+    const out: { id: string; label: string }[] = [];
+    cards.forEach((el, i) => {
+      const id = `setsec-${i}`;
+      el.id = id;
+      el.classList.add('scroll-mt-14');
+      out.push({ id, label: (el.firstElementChild as HTMLElement).textContent!.trim() });
+    });
+    setSecs(out);
+  }, [scrollRef]);
+  if (secs.length < 4) return null;
+  return (
+    <div className="sticky top-0 z-30 -mx-4 md:-mx-8 px-4 md:px-8 py-2 mb-1 flex gap-1.5 overflow-x-auto hscroll bg-bg/90 backdrop-blur-md border-b border-line/40">
+      {secs.map((sec) => (
+        <button key={sec.id} type="button"
+          onClick={() => document.getElementById(sec.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          className="text-[11px] px-2.5 py-1 rounded-full bg-panel2 border border-line text-dim hover:text-txt hover:border-accent/50 whitespace-nowrap transition-colors shrink-0">
+          {sec.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AppearanceCard() {
   const [accent, setAccent] = usePersistedState<AccentId>(ACCENT_KEY, 'sunset');
   const [motion, setMotion] = usePersistedState<'on' | 'off'>(MOTION_KEY, 'on');
@@ -658,6 +694,7 @@ export default function Settings() {
   const [qr, setQr] = useState('');
   const [pairLeft, setPairLeft] = useState(0); // ms residui della finestra "Accoppia"
   const [confirmRotate, setConfirmRotate] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Conferma visibile a ogni pairing riuscito: se si collega un device
   // estraneo (finestra aperta su LAN condivisa) lo si vede SUBITO qui e si
@@ -756,7 +793,8 @@ export default function Settings() {
   if (!s && isRemote()) return (
     // Lo scroll vive sul contenitore a TUTTA larghezza (scrollbar al bordo
     // finestra); la colonna stretta è un wrapper interno.
-    <div className="p-4 md:p-8 overflow-y-auto h-full">
+    <div ref={scrollRef} className="p-4 md:p-8 overflow-y-auto h-full">
+      <SectionNav scrollRef={scrollRef} />
       <div className="max-w-7xl">
         <BackLink to="home" label="Home" />
         <SectionTitle title="Impostazioni" />
@@ -803,7 +841,8 @@ export default function Settings() {
   );
 
   return (
-    <div className="p-4 md:p-8 overflow-y-auto h-full">
+    <div ref={scrollRef} className="p-4 md:p-8 overflow-y-auto h-full">
+      <SectionNav scrollRef={scrollRef} />
       <div className="max-w-7xl xl:grid xl:grid-cols-2 xl:gap-x-6">
       <div className="xl:col-span-2">
         <BackLink to="home" label="Home" />
