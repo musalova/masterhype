@@ -1,4 +1,8 @@
 {
+  "0.5.33": [
+    "Corretto: su un dispositivo con più profili, le statistiche offline non si mescolano più tra un profilo e l'altro",
+    "Le tendenze si aprono più velocemente"
+  ],
   "0.5.32": [
     "In Home vedi subito quanto hai ascoltato questa settimana: i minuti veri degli ultimi 7 giorni accanto alle altre statistiche"
   ],

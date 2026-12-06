@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TrendingUp, RefreshCw, Gem, Globe, Search as SearchIcon, Heart } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { api, isRemote } from '../api';
@@ -48,9 +48,9 @@ export default function Trends({ embedded = false }: { embedded?: boolean }) {
   // ascolti ripetuti — non il singolo passaggio) marchiano la riga e
   // alimentano il tab "per te". Offline funziona uguale: tasteRowsOffline
   // fonde cache PC e segnali locali.
-  const loved = new Set(
+  const loved = useMemo(() => new Set(
     tasteRowsOffline('artist').filter((r) => r.weight >= 2).map((r) => normText(r.value)),
-  );
+  ), []);
   const isMine = (artist: string) => loved.has(normText(artist));
   const shown = tab === 'niche' ? items.filter((i) => i.niche) : tab === 'mine' ? items.filter((i) => isMine(i.artist)) : items;
   const asTracks: (TrendItem & { tr?: TrackRef })[] = shown.map((i) => ({

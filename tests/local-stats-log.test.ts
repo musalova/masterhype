@@ -40,7 +40,7 @@ describe('aggregateStatsLog — parità col PC', () => {
   });
 
   it('skip e like conteggiati; istogramma orario pesato sui minuti', () => {
-    const at9 = new Date(); at9.setHours(9, 0, 0, 0);
+    const at9 = new Date(NOW - DAY); at9.setHours(9, 0, 0, 0); // ieri: mai nel futuro, sempre in finestra
     const st = aggregateStatsLog([
       { k: 's', a: 'B', t: 'Y', ts: NOW - H },
       { k: 'i', a: 'A', t: 'Song', ts: NOW - H },

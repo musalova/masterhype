@@ -22,10 +22,12 @@ export interface StatsLogEntry {
 
 const CAP = 1200;
 
+// ATTENZIONE: l'id utente va preso da myUserId() — 'mh-user' è un intero
+// in chiaro (non JSON) e sui dispositivi pairati il profilo vive nella conf:
+// leggerlo qui a mano romperebbe lo scoping multi-utente (regressione reale).
+import { myUserId } from './remote';
 function key(): string {
-  let uid = 1;
-  try { uid = JSON.parse(localStorage.getItem('mh-user') ?? 'null')?.id ?? 1; } catch { /* default */ }
-  return `mh-statslog:u${uid}`;
+  return `mh-statslog:u${myUserId()}`;
 }
 
 export function statsLogRead(): StatsLogEntry[] {
