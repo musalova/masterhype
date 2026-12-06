@@ -7,7 +7,7 @@ import { getDb } from '../db';
 import { mapLimit } from './util';
 import type { TrackRef, SuggestedTrack, AssistantRequest, AssistantResult, StationDef } from '../../shared/types';
 import { STATIONS } from '../../shared/types';
-import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle, isPlaceholderArtist, type JunkFilterOpts } from '../../shared/taste';
+import { normText as norm, normTag, trackKey as key, trackBaseKey as baseKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, cleanTitle, isPlaceholderArtist, isSeasonalTitle, type JunkFilterOpts } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 export { parsePrompt }; // re-export: i test e ipc lo importano da qui
 
@@ -1255,7 +1255,12 @@ async function stationQuery(u: number, def: StationDef, prev?: TrackRef[]): Prom
         + (c.sources.has('upn') ? 0.5 : 0)
         + tagAffinity(t, tags.get(a) ?? []) * 0.7
         + trackAff(t, c.artist, c.title) * 0.4
-        + (unverified(c) ? -0.7 : 0);
+        + (unverified(c) ? -0.7 : 0)
+        // Stagionali in fondo: a dicembre YouTube allaga le query di genere
+        // di musica natalizia e la stazione Rock si riempiva di 'Happy Xmas'
+        // (osservato in audit reale). Malus forte, non filtro: restano ultima
+        // spiaggia se il pool non ha altro.
+        + (isSeasonalTitle(c.title) ? -2.5 : 0);
       return { c, s };
     }).sort((a, b) => b.s - a.s));
   };

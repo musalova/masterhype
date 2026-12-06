@@ -555,3 +555,13 @@ export const junkTrack = (artist: string, title: string, durationS?: number, opt
     || (durationS != null && durationS > JUNK_LONG_S && titleCompilationCue(title));
   return junkArtist(artist, { ...o, channelEvidence: evidence });
 };
+
+// Titoli stagionali (Natale): a dicembre YouTube/Last.fm inondano le query di
+// genere di musica natalizia — la stazione Rock si riempiva di "Happy Xmas"
+// e "Santa Claus" (osservato in audit reale: metà della scaletta). Chi vuole
+// musica natalizia la cerca o la ama nei gusti — le stazioni A TEMA devono
+// restare sul tema tutto l'anno. Regex volutamente conservativa: niente
+// 'santa' da solo ("Santa Monica" degli Everclear è rock, non Natale).
+const SEASONAL_TITLE_RE = /christmas|xmas|x-mas|\bnatale\b|\bnoel\b|navidad|weihnacht|jingle bell|holy night/i;
+export const isSeasonalTitle = (title: string | null | undefined): boolean =>
+  !!title && SEASONAL_TITLE_RE.test(title);

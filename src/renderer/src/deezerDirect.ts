@@ -28,10 +28,16 @@ interface DzCache {
 }
 
 let mem: DzCache | null = null;
+let memKey = '';
 function load(): DzCache {
-  if (mem) return mem;
-  try { mem = JSON.parse(localStorage.getItem(KEY()) ?? '{}') as DzCache; }
+  const k = KEY();
+  // La chiave dipende dall'utente: senza questo controllo un cambio profilo
+  // lasciava in memoria la cache dell'utente precedente — e le scoperte di
+  // un profilo contaminavano l'altro anche in scrittura.
+  if (mem && memKey === k) return mem;
+  try { mem = JSON.parse(localStorage.getItem(k) ?? '{}') as DzCache; }
   catch { mem = {}; }
+  memKey = k;
   return mem ?? {};
 }
 function save(): void {

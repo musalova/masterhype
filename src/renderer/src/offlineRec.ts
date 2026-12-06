@@ -2,7 +2,7 @@ import { STATIONS } from '../../shared/types';
 import type { AssistantRequest, AssistantResult, LibraryTrack, RemoteLike, SuggestedTrack, TrackRef, TrendItem } from '../../shared/types';
 import { myUserId, isStandalone } from './remote';
 import { localTaste, mergeTaste, localSkipKeys, trackBaseKey, localAffinity, localContextBoosts, localCooc, knownLibrary, localRecent } from './localData';
-import { normText, normTag, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, isPlaceholderArtist } from '../../shared/taste';
+import { normText, normTag, trackKey, junkTrack, artistWeightBlocked, artistBlockedMatch, artistNameContained, isPlaceholderArtist, isSeasonalTitle } from '../../shared/taste';
 import { parsePrompt, VIBE_TAGS } from '../../shared/promptParse';
 import { spillGenreOf, gcGet, gcHas, gcSet } from './spillGenres';
 
@@ -442,9 +442,14 @@ export async function resolveVideoIdsLocal<T extends { artist?: string; title: s
         const { directSearch } = await import('./direct');
         const r = (await directSearch(`${x.artist} ${x.title}`, false)).songs[0];
         settled = true;
-        if (r?.videoId && Date.now() <= deadline) {
-          x.videoId = r.videoId; x.thumbnail ??= r.thumbnail; x.durationS ??= r.durationS;
+        if (r?.videoId) {
+          // La cache positiva si scrive SEMPRE: prima la deadline scaduta
+          // trasformava un brano trovato in un falso negativo da 2 giorni.
+          // La deadline decide solo se USARLO in questa generazione.
           cache[k] = { at: Date.now(), vid: r.videoId, th: r.thumbnail, dur: r.durationS };
+          if (Date.now() <= deadline) {
+            x.videoId = r.videoId; x.thumbnail ??= r.thumbnail; x.durationS ??= r.durationS;
+          }
         } else cache[k] = { at: Date.now(), vid: null };
       } catch { /* esito ignoto: niente cache — si riprova alla prossima generazione */ }
       dirty = dirty || settled;
@@ -680,7 +685,14 @@ async function genrePool(genre: string, library: LibraryTrack[], query?: string)
   // preferiti riempiva la stazione jazz di pezzi pop che ami.
   const seeds = own.length ? own : hits.slice(0, 4);
   const ups = await upNextPool(seeds, 3);
-  return itunesGate(genre, [...own, ...ups, ...hits.slice(0, 15)]);
+  // Stagionali fuori dalle stazioni a tema (parità PC): a dicembre la query
+  // "<genere> hits" è allagata di musica natalizia. I tuoi brani posseduti
+  // (own) restano — sono scelta tua, non rumore. Se filtrare svuota tutto
+  // si ripiega: meglio Natale che una stazione vuota.
+  const disc = [...ups, ...hits.slice(0, 15)];
+  const nonSeas = disc.filter((t) => !isSeasonalTitle(t.title));
+  const usable = nonSeas.length >= 4 || !disc.length ? nonSeas : disc;
+  return itunesGate(genre, [...own, ...usable]);
 }
 
 // Una scaletta/shelf è fatta di brani SUONABILI: i candidati senza videoId
@@ -843,7 +855,13 @@ export async function offlineStation(id: string, library: LibraryTrack[], remote
   // Stazione di genere: i tuoi brani di quel genere + correlati + catalogo,
   // non solo la query nuda (parità col seed Last.fm del PC).
   if (def?.genre) return playable(dropPrev(await orderPool(await genrePool(def.genre, library, def.query)), prev), 40);
-  if (def?.query) return playable(dropPrev(await orderPool(await searchPool(def.query)), prev), 40);
+  if (def?.query) {
+    // Mood/decenni: stesso filtro stagionale delle stazioni di genere —
+    // "hits anni 80" a dicembre tirava su musica natalizia generica.
+    const res = await searchPool(def.query);
+    const nonSeas = res.filter((t) => !isSeasonalTitle(t.title));
+    return playable(dropPrev(await orderPool(nonSeas.length >= 4 ? nonSeas : res), prev), 40);
+  }
 
   // stazioni personali: equivalenti locali
   const likes = likedTracks(library, remoteLikes);
