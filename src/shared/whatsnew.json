@@ -1,4 +1,11 @@
 {
+  "0.5.38": [
+    "Sul telefono il player si apre e si chiude con un gesto: trascinalo in giù per chiuderlo, scorri in su sulla barra in basso per riaprirlo a tutto schermo",
+    "Le tue statistiche non coprono più il lettore: metti in pausa o cambi brano senza doverle chiudere",
+    "Le impostazioni hanno un indice in cima: tocchi il nome della sezione e ci arrivi subito, e l'indice segue il tuo scorrimento",
+    "La libreria si apre più in fretta quando hai tanti brani",
+    "Menù e pulsanti ora si possono usare anche interamente da tastiera"
+  ],
   "0.5.37": [
     "L'app cambia volto e diventa OPLAY: nuovo nome, nuovo simbolo neon e nuova schermata di avvio",
     "Su Android l'icona si adatta automaticamente al tema del telefono e anche la notifica del player mostra il nuovo simbolo"
